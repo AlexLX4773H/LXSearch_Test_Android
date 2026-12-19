@@ -9,7 +9,12 @@ import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
 
 /** A rectangular table: every row has exactly `columns.size` cells. */
-data class TableData(val columns: List<String>, val rows: List<List<String>>)
+data class TableData(val columns: List<String>, val rows: List<List<String>>) {
+    /** Kind of each column (text, number or size), worked out once from its cells. */
+    val columnKinds: List<ColumnKind> by lazy {
+        columns.indices.map { c -> detectColumnKind(rows.map { it.getOrElse(c) { "" } }) }
+    }
+}
 
 /**
  * Parses a Python list literal such as "['item1', 'item2']" into its items.

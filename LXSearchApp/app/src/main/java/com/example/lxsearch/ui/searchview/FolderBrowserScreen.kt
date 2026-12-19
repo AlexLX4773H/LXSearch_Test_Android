@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import com.example.lxsearch.core.LocalMedia
+import com.example.lxsearch.core.selectRange
 import com.example.lxsearch.core.TrashManager
 import com.example.lxsearch.data.InputFileManager
 import com.example.lxsearch.theme.Error
@@ -133,6 +135,8 @@ fun FolderBrowserScreen(
         }
     }
 
+    val orderedKeys = entries.orEmpty().map { it.file.absolutePath }
+    val rangeSelection = selectRange(orderedKeys, selected)
     val selectedEntries = entries.orEmpty().filter { it.file.absolutePath in selected }
     val selectedFolders = selectedEntries.filter { it.isDirectory }
 
@@ -161,7 +165,9 @@ fun FolderBrowserScreen(
                 SelectionBar(
                     count = selected.size,
                     onCancel = { selected = emptySet() },
-                    onSelectAll = { selected = entries.orEmpty().map { it.file.absolutePath }.toSet() },
+                    canSelectRange = rangeSelection.size > selected.size,
+                    onSelectRange = { selected = rangeSelection },
+                    onSelectAll = { selected = orderedKeys.toSet() },
                     onDelete = { deleteStep = DeleteStep.CONFIRM },
                 )
             } else {
@@ -264,7 +270,14 @@ fun FolderBrowserScreen(
 }
 
 @Composable
-private fun SelectionBar(count: Int, onCancel: () -> Unit, onSelectAll: () -> Unit, onDelete: () -> Unit) {
+private fun SelectionBar(
+    count: Int,
+    canSelectRange: Boolean,
+    onCancel: () -> Unit,
+    onSelectRange: () -> Unit,
+    onSelectAll: () -> Unit,
+    onDelete: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -274,7 +287,15 @@ private fun SelectionBar(count: Int, onCancel: () -> Unit, onSelectAll: () -> Un
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onCancel) { Icon(Icons.Default.Close, "Cancel selection", tint = Primary) }
-        Text("$count selected", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f)) {
+            Text("$count selected", fontWeight = FontWeight.SemiBold)
+            if (count == 1) {
+                Text("Tap another item, then Select range", style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+            }
+        }
+        IconButton(onClick = onSelectRange, enabled = canSelectRange) {
+            Icon(Icons.Default.UnfoldMore, "Select range", tint = if (canSelectRange) Primary else OnSurfaceVariant.copy(alpha = 0.4f))
+        }
         IconButton(onClick = onSelectAll) { Icon(Icons.Default.SelectAll, "Select all", tint = Primary) }
         IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, "Delete", tint = Error) }
     }

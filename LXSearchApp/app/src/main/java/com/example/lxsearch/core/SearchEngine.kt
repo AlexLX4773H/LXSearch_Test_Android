@@ -12,6 +12,15 @@ import java.io.FileReader
 class SearchEngine {
 
     data class SearchResult(val name: String, val folder: String)
+
+    /** Which output file to search. */
+    enum class Source {
+        /** list.txt if present, else filename_list.csv (the Search Files screen). */
+        LIST_TXT_THEN_V1_CSV,
+        /** filename_list.csv only. */
+        V1_CSV,
+    }
+
     data class SearchResponse(
         val results: List<SearchResult>,
         val parsedTerms: List<String>,
@@ -27,10 +36,9 @@ class SearchEngine {
      * Loads the CSV data and exclusion separators.
      * @param outputDir Directory containing filename_list.csv
      * @param inputDir Directory containing exclude_input_chapter_sep.txt
-     * @param preferCsv Read filename_list.csv (V1 output) even when list.txt exists; list.txt is
-     *   also rewritten by Create File List V2.
+     * @param source Which output file to read; see [Source].
      */
-    fun load(outputDir: File, inputDir: File, preferCsv: Boolean = false): Boolean {
+    fun load(outputDir: File, inputDir: File, source: Source = Source.LIST_TXT_THEN_V1_CSV): Boolean {
         listDictData.clear()
         excludeInputChapterSep.clear()
 
@@ -45,11 +53,11 @@ class SearchEngine {
             }
         }
 
-        // Load data: prefer list.txt, fallback to filename_list.csv
+        // Load data: prefer list.txt, fallback to filename_list.csv (unless a CSV source is requested)
         val listFile = File(outputDir, "list.txt")
         val csvFile = File(outputDir, "filename_list.csv")
 
-        if (listFile.exists() && !(preferCsv && csvFile.exists())) {
+        if (source == Source.LIST_TXT_THEN_V1_CSV && listFile.exists()) {
             try {
                 BufferedReader(FileReader(listFile, Charsets.UTF_8)).use { reader ->
                     reader.forEachLine { line ->

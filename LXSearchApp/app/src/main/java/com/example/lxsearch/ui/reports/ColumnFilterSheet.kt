@@ -1,6 +1,12 @@
 package com.example.lxsearch.ui.reports
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
+import android.widget.Toast
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -37,10 +42,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.lxsearch.core.ColumnFilter
+import com.example.lxsearch.core.ColumnKind
 import com.example.lxsearch.core.TableData
 import com.example.lxsearch.core.TableQuery
 import com.example.lxsearch.theme.OnSurfaceVariant
@@ -91,8 +101,13 @@ fun ColumnFilterSheet(
             Text("Sort", style = MaterialTheme.typography.labelMedium, color = OnSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val sortedHere = query.sortColumn == column
-                FilterChip(selected = sortedHere && query.ascending, onClick = { sort(true) }, label = { Text("A → Z") })
-                FilterChip(selected = sortedHere && !query.ascending, onClick = { sort(false) }, label = { Text("Z → A") })
+                val (ascLabel, descLabel) = when (table.columnKinds.getOrElse(column) { ColumnKind.TEXT }) {
+                    ColumnKind.TEXT -> "A → Z" to "Z → A"
+                    ColumnKind.NUMBER -> "1 → 9" to "9 → 1"
+                    ColumnKind.SIZE -> "Smallest first" to "Largest first"
+                }
+                FilterChip(selected = sortedHere && query.ascending, onClick = { sort(true) }, label = { Text(ascLabel) })
+                FilterChip(selected = sortedHere && !query.ascending, onClick = { sort(false) }, label = { Text(descLabel) })
                 if (sortedHere) {
                     FilterChip(selected = false, onClick = { sort(null) }, label = { Text("No sort") })
                 }
@@ -184,17 +199,46 @@ fun ColumnFilterSheet(
 @Composable
 fun RowDetailsDialog(table: TableData, rowIndex: Int, onDismiss: () -> Unit) {
     val row = table.rows[rowIndex]
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+
+    fun copy(name: String, value: String) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        clipboard.setPrimaryClip(ClipData.newPlainText(name, value))
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        // Android 13+ shows its own "copied" confirmation.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            Toast.makeText(context, "Copied $name", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Row ${rowIndex + 1}", fontWeight = FontWeight.Bold) },
+        title = {
+            Column {
+                Text("Row ${rowIndex + 1}", fontWeight = FontWeight.Bold)
+                Text("Long-press a value to copy it", style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+            }
+        },
         text = {
-            SelectionContainer {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    table.columns.forEachIndexed { index, name ->
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                table.columns.forEachIndexed { index, name ->
+                    val value = row.getOrElse(index) { "" }
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .combinedClickable(
+                                enabled = value.isNotEmpty(),
+                                onClick = {},
+                                onLongClick = { copy(name, value) },
+                            )
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                    ) {
                         Text(name, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Primary)
-                        Text(row.getOrElse(index) { "" }.ifEmpty { "—" }, fontSize = 13.sp)
-                        Spacer(Modifier.height(8.dp))
+                        Text(value.ifEmpty { "—" }, fontSize = 13.sp)
                     }
+                    Spacer(Modifier.height(4.dp))
                 }
             }
         },

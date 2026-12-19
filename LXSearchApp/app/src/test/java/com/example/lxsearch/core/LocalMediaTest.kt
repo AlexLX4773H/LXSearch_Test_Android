@@ -1,6 +1,7 @@
 package com.example.lxsearch.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -82,5 +83,54 @@ class LocalMediaTest {
         assertEquals(LocalMedia.Kind.OTHER, LocalMedia.classify(rar.absolutePath))
         assertEquals(LocalMedia.Kind.MISSING, LocalMedia.classify(File(dir, "gone").absolutePath))
         assertEquals(LocalMedia.Kind.SMB, LocalMedia.classify("""\\192.168.1.2\Share\Book"""))
+    }
+
+    /** Creates [relPath] under a fresh folder [root] (empty file), making parent folders. */
+    private fun touch(root: File, relPath: String) {
+        val f = File(root, relPath)
+        f.parentFile?.mkdirs()
+        f.writeText("x")
+    }
+
+    @Test
+    fun probeCountsImagesDirectlyInside() {
+        val root = temp.newFolder("direct")
+        listOf("1.png", "2.JPG", "3.webp", "info.txt", ".hidden.png").forEach { touch(root, it) }
+        assertEquals(LocalMedia.ImageProbe(3, false), LocalMedia.probeImages(root))
+    }
+
+    @Test
+    fun probeFindsImagesOneAndTwoLevelsDown() {
+        val one = temp.newFolder("one")
+        touch(one, "Chapter 1/1.png")
+        assertEquals(LocalMedia.ImageProbe(0, true), LocalMedia.probeImages(one))
+
+        val two = temp.newFolder("two")
+        touch(two, "Ch 1/Pages/1.png")
+        touch(two, "Ch 1/notes.txt")
+        assertEquals(LocalMedia.ImageProbe(0, true), LocalMedia.probeImages(two))
+    }
+
+    @Test
+    fun probeStopsAfterTwoLevels() {
+        val deep = temp.newFolder("deep")
+        touch(deep, "a/b/c/1.png")
+        assertFalse(LocalMedia.probeImages(deep).hasImages)
+    }
+
+    @Test
+    fun probeReportsEmptyAndNonImageFolders() {
+        assertFalse(LocalMedia.probeImages(temp.newFolder("empty")).hasImages)
+        val junk = temp.newFolder("junk")
+        listOf("book.torrent", "readme.txt", "sub/info.json").forEach { touch(junk, it) }
+        assertFalse(LocalMedia.probeImages(junk).hasImages)
+        assertFalse(LocalMedia.probeImages(File(temp.root, "does-not-exist")).hasImages)
+    }
+
+    @Test
+    fun probeLooksInsideFolderNamesWithDots() {
+        val series = temp.newFolder("series")
+        touch(series, "Vol. 1/001.jpg")
+        assertTrue(LocalMedia.probeImages(series).hasImages)
     }
 }

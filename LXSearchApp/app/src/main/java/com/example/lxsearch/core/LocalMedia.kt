@@ -51,6 +51,50 @@ object LocalMedia {
         }
     }
 
+    /**
+     * Result of [probeImages]: image files directly in the folder, and whether an image was found
+     * further down when there were none directly inside.
+     */
+    data class ImageProbe(val directImages: Int, val foundBelow: Boolean) {
+        val hasImages: Boolean get() = directImages > 0 || foundBelow
+    }
+
+    /** Extensions that are certainly files, so [probeImages] can skip the isDirectory check for them. */
+    private val KNOWN_FILE_EXTENSIONS = IMAGE_EXTENSIONS + ARCHIVE_EXTENSIONS + setOf(
+        ".txt", ".xml", ".json", ".torrent", ".nfo", ".db", ".ini", ".url", ".html", ".htm",
+        ".pdf", ".epub", ".mp4", ".mkv", ".webm", ".avi", ".mp3", ".csv", ".log", ".exe",
+    )
+
+    /**
+     * Live check for image files, built to be fast on large libraries: one directory listing for the
+     * folder itself (names only, no per-file stat), and only if that has no images a breadth-first
+     * walk of up to [maxDepth] levels of subfolders that stops at the first image. Unreadable
+     * folders count as having no images.
+     */
+    fun probeImages(folder: File, maxDepth: Int = 2): ImageProbe {
+        val names = folder.list() ?: return ImageProbe(0, false)
+        val direct = names.count { !it.startsWith(".") && isImage(it) }
+        if (direct > 0) return ImageProbe(direct, false)
+
+        var level = subfolders(folder, names)
+        repeat(maxDepth) { depth ->
+            val next = mutableListOf<File>()
+            for (dir in level) {
+                val childNames = dir.list() ?: continue
+                if (childNames.any { !it.startsWith(".") && isImage(it) }) return ImageProbe(0, true)
+                if (depth < maxDepth - 1) next += subfolders(dir, childNames)
+            }
+            if (next.isEmpty()) return ImageProbe(0, false)
+            level = next
+        }
+        return ImageProbe(0, false)
+    }
+
+    private fun subfolders(parent: File, names: Array<String>): List<File> = names
+        .filter { !it.startsWith(".") && extensionOf(it) !in KNOWN_FILE_EXTENSIONS }
+        .map { File(parent, it) }
+        .filter { it.isDirectory }
+
     /** Children of [folder]: folders first, then files, each in natural order. Hidden files are skipped. */
     fun listChildren(folder: File): List<File> {
         val children = folder.listFiles()?.filter { !it.name.startsWith(".") } ?: return emptyList()

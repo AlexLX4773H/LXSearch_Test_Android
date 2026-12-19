@@ -2,6 +2,8 @@ package com.example.lxsearch.ui.searchview
 
 import android.app.Activity
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -11,6 +13,7 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,6 +34,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,24 +64,35 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Size
 import com.example.lxsearch.core.LocalMedia
+import com.example.lxsearch.core.fillScale
+import com.example.lxsearch.core.maxPan
 import com.example.lxsearch.theme.Error
 import com.example.lxsearch.theme.Primary
 import com.example.lxsearch.ui.image.AppImageLoader
 import com.example.lxsearch.ui.image.imageModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
 private const val MAX_ZOOM = 5f
-private const val DOUBLE_TAP_ZOOM = 2.5f
 private const val SIDE_ZONE = 0.35f
+
+/** Double-tap does nothing when filling the screen would zoom less than this (normal-shaped pages). */
+private const val MIN_FILL_ZOOM = 1.05f
+
+/** Duration of a page turn triggered by a tap (swipes use the pager's own fling). */
+private const val TAP_TURN_MILLIS = 180
 
 /**
  * Full-screen image reader for a folder of images or a .cbz/.zip.
  *
- * Reading order is right-to-left: the next page sits to the LEFT, so tapping the left side or
- * swiping towards the right moves forward; tapping the right side goes back.
+ * Reading order is left-to-right: the next page sits to the RIGHT, so tapping the right side or
+ * swiping towards the left moves forward; tapping the left side goes back. The centre toggles the
+ * overlay. Pinch zooms up to 5×; a double tap in the centre zooms a wide or narrow page just enough
+ * to fill the screen (and back), without delaying side taps.
  */
 @Composable
 fun ReaderScreen(
@@ -130,14 +145,31 @@ private fun ReaderPager(
     var showOverlay by remember { mutableStateOf(true) }
     var currentZoom by remember { mutableFloatStateOf(1f) }
 
-    fun goTo(page: Int) {
-        if (page in pages.indices) scope.launch { pagerState.animateScrollToPage(page) }
+    // True while a tap-triggered turn animates. Swiping is switched off meanwhile: otherwise the
+    // pager treats a touch during the animation as "stop scrolling", snaps back and swallows the tap,
+    // so fast repeated taps would lose pages.
+    var tapTurning by remember { mutableStateOf(false) }
+    var turnToken by remember { mutableIntStateOf(0) }
+
+    // Step from targetPage, not currentPage, so each quick tap advances one more page even while
+    // the previous turn is still animating.
+    fun step(delta: Int) {
+        val page = pagerState.targetPage + delta
+        if (page !in pages.indices) return
+        val token = ++turnToken
+        tapTurning = true
+        scope.launch {
+            try {
+                pagerState.animateScrollToPage(page, animationSpec = tween(TAP_TURN_MILLIS, easing = FastOutSlowInEasing))
+            } finally {
+                if (token == turnToken) tapTurning = false
+            }
+        }
     }
 
     HorizontalPager(
         state = pagerState,
-        reverseLayout = true,
-        userScrollEnabled = currentZoom <= 1f,
+        userScrollEnabled = currentZoom <= 1f && !tapTurning,
         beyondViewportPageCount = 1,
         key = { pages[it].key },
         modifier = Modifier.fillMaxSize(),
@@ -148,8 +180,9 @@ private fun ReaderPager(
             description = pages[index].name,
             isCurrent = pagerState.currentPage == index,
             onZoomChanged = { if (pagerState.currentPage == index) currentZoom = it },
-            onTapLeft = { goTo(pagerState.currentPage + 1) },
-            onTapRight = { goTo(pagerState.currentPage - 1) },
+            // Left-to-right reading: right side = next page, left side = previous.
+            onTapLeft = { step(-1) },
+            onTapRight = { step(+1) },
             onTapCenter = { showOverlay = !showOverlay },
         )
     }
@@ -157,6 +190,7 @@ private fun ReaderPager(
     ReaderOverlay(
         visible = showOverlay,
         title = title,
+        pageName = pages.getOrNull(pagerState.currentPage)?.name.orEmpty(),
         pagerState = pagerState,
         onBack = onBack,
     )
@@ -176,7 +210,11 @@ private fun ZoomablePage(
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var size by remember { mutableStateOf(IntSize.Zero) }
+    // Decoded image size, known once loaded; drives double-tap fill zoom and pan limits.
+    var imageSize by remember { mutableStateOf(IntSize.Zero) }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pendingCenterTap by remember { mutableStateOf<Job?>(null) }
     // Always decode at the image's full resolution (never downsampled to the view size), so pages
     // stay crisp both at fit-to-screen and when zoomed in.
     val request = remember(model) {
@@ -188,8 +226,7 @@ private fun ZoomablePage(
     }
 
     fun clampOffset(raw: Offset, s: Float): Offset {
-        val maxX = size.width * (s - 1f) / 2f
-        val maxY = size.height * (s - 1f) / 2f
+        val (maxX, maxY) = maxPan(s, imageSize.width, imageSize.height, size.width, size.height)
         return Offset(raw.x.coerceIn(-maxX, maxX), raw.y.coerceIn(-maxY, maxY))
     }
 
@@ -197,6 +234,18 @@ private fun ZoomablePage(
         scale = newScale
         offset = clampOffset(newOffset, newScale)
         onZoomChanged(newScale)
+    }
+
+    // Double-tap in the centre: zoom just enough to fill the screen (wide or narrow pages), or back to fit.
+    fun toggleFillZoom(tap: Offset) {
+        if (scale > 1f) {
+            setZoom(1f, Offset.Zero)
+            return
+        }
+        val fill = fillScale(imageSize.width, imageSize.height, size.width, size.height, MAX_ZOOM)
+        if (fill <= MIN_FILL_ZOOM) return // already fills the screen
+        val center = Offset(size.width / 2f, size.height / 2f)
+        setZoom(fill, (center - tap) * (fill - 1f))
     }
 
     // Leaving a page resets its zoom, so coming back shows the whole page.
@@ -225,21 +274,24 @@ private fun ZoomablePage(
                 }
             }
             .pointerInput(Unit) {
+                // No onDoubleTap here: that would delay every tap. Side taps fire at once; a centre tap
+                // waits one double-tap timeout to see whether a second centre tap follows.
+                val doubleTapTimeout = viewConfiguration.doubleTapTimeoutMillis
                 detectTapGestures(
                     onTap = { tap ->
                         val x = tap.x / this.size.width
                         when {
                             x < SIDE_ZONE -> onTapLeft()
                             x > 1f - SIDE_ZONE -> onTapRight()
-                            else -> onTapCenter()
-                        }
-                    },
-                    onDoubleTap = { tap ->
-                        if (scale > 1f) {
-                            setZoom(1f, Offset.Zero)
-                        } else {
-                            val center = Offset(this.size.width / 2f, this.size.height / 2f)
-                            setZoom(DOUBLE_TAP_ZOOM, (center - tap) * (DOUBLE_TAP_ZOOM - 1f))
+                            pendingCenterTap?.isActive == true -> {
+                                pendingCenterTap?.cancel()
+                                pendingCenterTap = null
+                                toggleFillZoom(tap)
+                            }
+                            else -> pendingCenterTap = scope.launch {
+                                delay(doubleTapTimeout)
+                                onTapCenter()
+                            }
                         }
                     },
                 )
@@ -251,6 +303,10 @@ private fun ZoomablePage(
             imageLoader = imageLoader,
             contentDescription = description,
             contentScale = ContentScale.Fit,
+            onSuccess = { state ->
+                val drawable = state.result.drawable
+                imageSize = IntSize(drawable.intrinsicWidth, drawable.intrinsicHeight)
+            },
             // High-quality filtering keeps large pages sharp when scaled down to fit the screen.
             filterQuality = FilterQuality.High,
             modifier = Modifier
@@ -269,6 +325,7 @@ private fun ZoomablePage(
 private fun ReaderOverlay(
     visible: Boolean,
     title: String,
+    pageName: String,
     pagerState: PagerState,
     onBack: () -> Unit,
 ) {
@@ -285,14 +342,22 @@ private fun ReaderOverlay(
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Primary)
                 }
-                Text(
-                    title,
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        title,
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        pageName,
+                        color = Color.White.copy(alpha = 0.7f),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Text(
                     "${pagerState.currentPage + 1} / ${pagerState.pageCount}",
                     color = Color.White,

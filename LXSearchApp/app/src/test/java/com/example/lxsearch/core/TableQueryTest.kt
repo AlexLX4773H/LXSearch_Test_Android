@@ -67,4 +67,36 @@ class TableQueryTest {
         assertEquals(listOf("", "English", "Japanese"), TableQuery.distinctValues(table, 2))
         assertNull(TableQuery.distinctValues(table, 0, limit = 3))
     }
+
+    private val stats = TableData(
+        columns = listOf("Name", "Total Size", "Score"),
+        rows = listOf(
+            listOf("a", "15.0 KB", "1.5"),  // 0
+            listOf("b", "2.0 MB", "10"),    // 1
+            listOf("c", "", "1.25"),        // 2
+            listOf("d", "512.0 B", ""),     // 3
+        ),
+    )
+
+    @Test
+    fun sizeColumnsSortByBytesWithBlanksLast() {
+        assertEquals(listOf(3, 0, 1, 2), TableQuery(sortColumn = 1).apply(stats))
+        assertEquals(listOf(1, 0, 3, 2), TableQuery(sortColumn = 1, ascending = false).apply(stats))
+    }
+
+    @Test
+    fun decimalColumnsSortByValueWithBlanksLast() {
+        assertEquals(listOf(2, 0, 1, 3), TableQuery(sortColumn = 2).apply(stats))
+        assertEquals(listOf(1, 0, 2, 3), TableQuery(sortColumn = 2, ascending = false).apply(stats))
+    }
+
+    @Test
+    fun columnKindsAreDetected() {
+        assertEquals(listOf(ColumnKind.TEXT, ColumnKind.SIZE, ColumnKind.NUMBER), stats.columnKinds)
+    }
+
+    @Test
+    fun distinctValuesOfSizeColumnAreInValueOrder() {
+        assertEquals(listOf("512.0 B", "15.0 KB", "2.0 MB", ""), TableQuery.distinctValues(stats, 1))
+    }
 }

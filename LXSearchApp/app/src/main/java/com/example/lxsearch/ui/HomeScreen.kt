@@ -193,7 +193,7 @@ fun HomeScreen(
 
         ActionCard(
             title = "Search and View",
-            description = "Find a doujinshi in the V1 file list, browse its folder, read pages and clean up files",
+            description = "Find a doujinshi in the V1 file list (folders with images only), browse it, read pages and clean up files",
             accentColor = Secondary,
             onClick = { onNavigate(SearchViewRoute) }
         )

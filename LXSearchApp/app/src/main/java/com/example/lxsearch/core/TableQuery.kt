@@ -29,8 +29,16 @@ data class TableQuery(
             matchesSearch && filters.all { (column, filter) -> matches(row.getOrElse(column) { "" }, filter) }
         }
         val column = sortColumn ?: return visible
-        val byCell = compareBy<Int, String>(NaturalOrderComparator) { table.rows[it].getOrElse(column) { "" } }
-        return visible.sortedWith(if (ascending) byCell else byCell.reversed())
+        val kind = table.columnKinds.getOrElse(column) { ColumnKind.TEXT }
+        if (kind == ColumnKind.TEXT) {
+            val byCell = compareBy<Int, String>(NaturalOrderComparator) { table.rows[it].getOrElse(column) { "" } }
+            return visible.sortedWith(if (ascending) byCell else byCell.reversed())
+        }
+        // Numbers and sizes sort by value; blank or unparseable cells stay at the end either way.
+        val values = visible.associateWith { numericValue(kind, table.rows[it].getOrElse(column) { "" }) }
+        val (withValue, without) = visible.partition { values[it] != null }
+        val byValue = compareBy<Int> { values.getValue(it)!! }
+        return withValue.sortedWith(if (ascending) byValue else byValue.reversed()) + without
     }
 
     private fun matches(cell: String, filter: ColumnFilter): Boolean = when (filter) {
@@ -46,7 +54,9 @@ data class TableQuery(
                 values.add(row.getOrElse(column) { "" })
                 if (values.size > limit) return null
             }
-            return values.sortedWith(NaturalOrderComparator)
+            val kind = table.columnKinds.getOrElse(column) { ColumnKind.TEXT }
+            if (kind == ColumnKind.TEXT) return values.sortedWith(NaturalOrderComparator)
+            return values.sortedWith(compareBy(nullsLast()) { numericValue(kind, it) })
         }
     }
 }

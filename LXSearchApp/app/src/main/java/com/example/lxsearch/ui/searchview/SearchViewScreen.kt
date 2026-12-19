@@ -35,13 +35,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.lxsearch.MainActivity
+import com.example.lxsearch.core.HiddenReason
 import com.example.lxsearch.core.LocalMedia
 import com.example.lxsearch.core.SearchEngine
+import com.example.lxsearch.core.hiddenReason
+import com.example.lxsearch.core.isTorrent
+import com.example.lxsearch.data.JobHistoryManager
 import com.example.lxsearch.theme.Error
 import com.example.lxsearch.theme.ErrorContainer
 import com.example.lxsearch.theme.OnErrorContainer
@@ -54,14 +59,32 @@ import com.example.lxsearch.theme.Tertiary
 import com.example.lxsearch.ui.SearchModesHelp
 import com.example.lxsearch.ui.SearchQueryField
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** A search hit plus what kind of thing it is on this device. */
-private data class ViewResult(val name: String, val path: String, val kind: LocalMedia.Kind)
+/** A search hit plus what it is on this device and, if so, why it is hidden by default. */
+private data class ViewResult(
+    val name: String,
+    val path: String,
+    val kind: LocalMedia.Kind,
+    /** Live image check; only set for folders. */
+    val probe: LocalMedia.ImageProbe?,
+    val hidden: HiddenReason?,
+)
 
-private data class ViewResponse(val results: List<ViewResult>, val terms: List<String>)
+private data class ViewResponse(val results: List<ViewResult>, val terms: List<String>) {
+    val visible: List<ViewResult> get() = results.filter { it.hidden == null }
+    val hidden: List<ViewResult> get() = results.filter { it.hidden != null }
+}
+
+private const val V1_CSV_NAME = "filename_list.csv"
+
+/** How many result paths are checked on disk at once. */
+private const val PROBE_PARALLELISM = 8
 
 /**
  * Keeps the loaded V1 index for the life of the process, so returning from the browser or reader
@@ -73,18 +96,37 @@ private object V1IndexCache {
 
     @Synchronized
     fun get(outputDir: File, inputDir: File): SearchEngine? {
-        val stamp = File(outputDir, "filename_list.csv").lastModified()
+        val stamp = File(outputDir, V1_CSV_NAME).lastModified()
         engine?.let { if (stamp == loadedStamp) return it }
         val fresh = SearchEngine()
-        if (!fresh.load(outputDir, inputDir, preferCsv = true)) return null
+        if (!fresh.load(outputDir, inputDir, SearchEngine.Source.V1_CSV)) return null
         engine = fresh
         loadedStamp = stamp
         return fresh
     }
 }
 
+/** Search hit → view model, checking the path live on disk. Call off the main thread. */
+private fun toViewResult(hit: SearchEngine.SearchResult): ViewResult {
+    val kind = LocalMedia.classify(hit.folder)
+    val probe = if (kind == LocalMedia.Kind.FOLDER) LocalMedia.probeImages(File(hit.folder)) else null
+    val size = if (kind == LocalMedia.Kind.ARCHIVE) File(hit.folder).length() else 0L
+    return ViewResult(hit.name, hit.folder, kind, probe, hiddenReason(kind, probe?.hasImages ?: false, size))
+}
+
+/** Checks all hits on disk in parallel (bounded), dropping .torrent files, keeping the engine's order. */
+private suspend fun toViewResults(hits: List<SearchEngine.SearchResult>): List<ViewResult> = coroutineScope {
+    val io = Dispatchers.IO.limitedParallelism(PROBE_PARALLELISM)
+    hits.filterNot { isTorrent(it.name) || isTorrent(it.folder) }
+        .map { hit -> async(io) { toViewResult(hit) } }
+        .awaitAll()
+}
+
 /**
- * Searches the V1 file list (filename_list.csv) and opens a chosen hit in the folder browser or reader.
+ * Searches the V1 file list (filename_list.csv) and opens a chosen hit in the folder browser or
+ * reader. Each hit is checked live on disk: folders without images (up to two levels down), SMB
+ * entries, missing paths and tiny archives are hidden unless the user asks to see them. .torrent
+ * files are never shown.
  */
 @Composable
 fun SearchViewScreen(
@@ -96,23 +138,24 @@ fun SearchViewScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var searchEngine by remember { mutableStateOf<SearchEngine?>(null) }
+    var indexBuiltAt by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var lastSearched by rememberSaveable { mutableStateOf<String?>(null) }
+    var showHidden by rememberSaveable { mutableStateOf(false) }
     var response by remember { mutableStateOf<ViewResponse?>(null) }
     var searching by remember { mutableStateOf(false) }
 
     fun runSearch(q: String) {
+        val engine = searchEngine ?: return
         lastSearched = q
         searching = true
         scope.launch {
-            val engine = searchEngine ?: return@launch
             response = withContext(Dispatchers.IO) {
                 val r = engine.search(q)
                 ViewResponse(
-                    results = r.results.map { ViewResult(it.name, it.folder, LocalMedia.classify(it.folder)) }
-                        .sortedBy { it.kind.ordinal },
+                    results = toViewResults(r.results).sortedBy { it.kind.ordinal },
                     terms = r.parsedTerms,
                 )
             }
@@ -125,7 +168,13 @@ fun SearchViewScreen(
             V1IndexCache.get(MainActivity.getOutputDir(context), MainActivity.getInputDir(context))
         }
         val ok = searchEngine != null
-        if (!ok) loadError = "Could not load filename_list.csv. Run 'Create File List (V1)' first."
+        if (ok) {
+            indexBuiltAt = withContext(Dispatchers.IO) {
+                JobHistoryManager.getLastRunFormatted(context, JobHistoryManager.JobKey.CREATE_FILE_LIST_V1)
+            }
+        } else {
+            loadError = "Could not load $V1_CSV_NAME. Run 'Create File List (V1)' first."
+        }
         isLoading = false
         // Coming back from the browser/reader: re-run the previous search so the list is still there.
         lastSearched?.let { if (ok) runSearch(it) }
@@ -137,16 +186,20 @@ fun SearchViewScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Primary) }
-            Text(
-                "Search and View",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Spacer(Modifier.weight(1f))
-            searchEngine?.let { engine ->
-                Text("${engine.getDataCount()} entries", style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
-                Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Search and View",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                searchEngine?.let { engine ->
+                    Text(
+                        listOfNotNull("V1 index", indexBuiltAt, "${engine.getDataCount()} entries").joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OnSurfaceVariant,
+                    )
+                }
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -180,7 +233,13 @@ fun SearchViewScreen(
                         CircularProgressIndicator(color = Primary)
                     }
                     current == null -> SearchModesHelp()
-                    else -> ResultList(current, onOpenFolder, onOpenReader)
+                    else -> ResultList(
+                        response = current,
+                        showHidden = showHidden,
+                        onToggleHidden = { showHidden = !showHidden },
+                        onOpenFolder = onOpenFolder,
+                        onOpenReader = onOpenReader,
+                    )
                 }
             }
         }
@@ -190,9 +249,13 @@ fun SearchViewScreen(
 @Composable
 private fun ResultList(
     response: ViewResponse,
+    showHidden: Boolean,
+    onToggleHidden: () -> Unit,
     onOpenFolder: (String) -> Unit,
     onOpenReader: (String, String?) -> Unit,
 ) {
+    val visible = response.visible
+    val hidden = response.hidden
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(
             "Terms: ${response.terms.joinToString(", ")}",
@@ -201,74 +264,117 @@ private fun ResultList(
             modifier = Modifier.weight(1f),
         )
         Text(
-            "Count: ${response.results.size}",
+            "Count: ${visible.size}",
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.Bold,
-            color = if (response.results.isNotEmpty()) Success else Error,
+            color = if (visible.isNotEmpty()) Success else Error,
         )
     }
-    Spacer(Modifier.height(8.dp))
-    if (response.results.isEmpty()) {
+    if (hidden.isNotEmpty()) {
+        Text(
+            buildString {
+                append("${hidden.size} empty or unavailable hidden · ")
+                append(if (showHidden) "Hide" else "Show")
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = Primary,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier
+                .clickable(onClick = onToggleHidden)
+                .padding(vertical = 6.dp),
+        )
+    }
+    Spacer(Modifier.height(4.dp))
+    val shown = if (showHidden) visible + hidden else visible
+    if (shown.isEmpty()) {
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
             colors = CardDefaults.cardColors(containerColor = SurfaceVariant),
         ) {
-            Text("No results found.", modifier = Modifier.padding(16.dp), color = OnSurfaceVariant)
+            Text(
+                if (hidden.isEmpty()) "No results found." else "No folders with images found.",
+                modifier = Modifier.padding(16.dp),
+                color = OnSurfaceVariant,
+            )
         }
         return
     }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        items(response.results) { result ->
-            val openable = result.kind != LocalMedia.Kind.SMB && result.kind != LocalMedia.Kind.MISSING
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .alpha(if (openable) 1f else 0.5f)
-                    .clickable(enabled = openable) {
-                        val file = File(result.path)
-                        when (result.kind) {
-                            LocalMedia.Kind.FOLDER -> onOpenFolder(result.path)
-                            LocalMedia.Kind.ARCHIVE -> onOpenReader(result.path, null)
-                            LocalMedia.Kind.IMAGE -> onOpenReader(file.parent ?: result.path, file.name)
-                            // Unreadable files: show the folder they live in.
-                            LocalMedia.Kind.OTHER -> file.parent?.let(onOpenFolder)
-                            LocalMedia.Kind.SMB, LocalMedia.Kind.MISSING -> {}
-                        }
-                    },
-                shape = RoundedCornerShape(10.dp),
-                colors = CardDefaults.cardColors(containerColor = SurfaceVariant),
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        KindChip(result.kind)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            result.name,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Spacer(Modifier.height(2.dp))
-                    Text(result.path, style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant, fontSize = 11.sp)
+        items(shown) { result -> ResultCard(result, onOpenFolder, onOpenReader) }
+    }
+}
+
+@Composable
+private fun ResultCard(
+    result: ViewResult,
+    onOpenFolder: (String) -> Unit,
+    onOpenReader: (String, String?) -> Unit,
+) {
+    val openable = result.hidden == null
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (openable) 1f else 0.5f)
+            .clickable(enabled = openable) {
+                val file = File(result.path)
+                when (result.kind) {
+                    LocalMedia.Kind.FOLDER -> onOpenFolder(result.path)
+                    LocalMedia.Kind.ARCHIVE -> onOpenReader(result.path, null)
+                    LocalMedia.Kind.IMAGE -> onOpenReader(file.parent ?: result.path, file.name)
+                    // Unreadable files: show the folder they live in.
+                    LocalMedia.Kind.OTHER -> file.parent?.let(onOpenFolder)
+                    LocalMedia.Kind.SMB, LocalMedia.Kind.MISSING -> {}
                 }
+            },
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(containerColor = SurfaceVariant),
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                kindChip(result.kind)?.let { (label, color) -> Chip(label, color) }
+                result.hidden?.let {
+                    Spacer(Modifier.width(4.dp))
+                    Chip(it.label, Error)
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    result.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(result.path, style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant, fontSize = 11.sp)
+            result.probe?.let { probe ->
+                Text(
+                    when {
+                        probe.directImages > 0 -> "${probe.directImages} images"
+                        probe.foundBelow -> "Images in subfolders"
+                        else -> "No images"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Secondary,
+                    fontSize = 11.sp,
+                )
             }
         }
     }
 }
 
+/** Label and colour for what a local result is; null for SMB/missing (their reason chip says it). */
+private fun kindChip(kind: LocalMedia.Kind): Pair<String, Color>? = when (kind) {
+    LocalMedia.Kind.FOLDER -> "Folder" to Primary
+    LocalMedia.Kind.ARCHIVE -> "Archive" to Secondary
+    LocalMedia.Kind.IMAGE -> "Image" to Secondary
+    LocalMedia.Kind.OTHER -> "File" to Tertiary
+    LocalMedia.Kind.SMB, LocalMedia.Kind.MISSING -> null
+}
+
 @Composable
-private fun KindChip(kind: LocalMedia.Kind) {
-    val (label, color) = when (kind) {
-        LocalMedia.Kind.FOLDER -> "Folder" to Primary
-        LocalMedia.Kind.ARCHIVE -> "Archive" to Secondary
-        LocalMedia.Kind.IMAGE -> "Image" to Secondary
-        LocalMedia.Kind.OTHER -> "File" to Tertiary
-        LocalMedia.Kind.SMB -> "SMB, not available" to OnSurfaceVariant
-        LocalMedia.Kind.MISSING -> "Not found on device" to Error
-    }
+private fun Chip(label: String, color: Color) {
     Surface(shape = RoundedCornerShape(6.dp), color = color.copy(alpha = 0.18f), contentColor = color) {
         Text(
             label,
