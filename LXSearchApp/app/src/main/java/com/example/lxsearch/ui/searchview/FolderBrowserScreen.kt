@@ -1,0 +1,335 @@
+package com.example.lxsearch.ui.searchview
+
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.ImageLoader
+import coil.compose.AsyncImage
+import com.example.lxsearch.core.LocalMedia
+import com.example.lxsearch.core.TrashManager
+import com.example.lxsearch.data.InputFileManager
+import com.example.lxsearch.theme.Error
+import com.example.lxsearch.theme.OnError
+import com.example.lxsearch.theme.OnSurfaceVariant
+import com.example.lxsearch.theme.Outline
+import com.example.lxsearch.theme.Primary
+import com.example.lxsearch.theme.PrimaryContainer
+import com.example.lxsearch.theme.Secondary
+import com.example.lxsearch.theme.Surface
+import com.example.lxsearch.theme.SurfaceVariant
+import com.example.lxsearch.ui.formatBytes
+import com.example.lxsearch.ui.image.AppImageLoader
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private data class BrowserEntry(val file: File, val isDirectory: Boolean, val childCount: Int, val sizeBytes: Long)
+
+private enum class DeleteStep { NONE, CONFIRM, CONFIRM_FOLDERS }
+
+/** Lists a local folder; opens subfolders, images and archives; multi-select moves items to Trash. */
+@Composable
+fun FolderBrowserScreen(
+    path: String,
+    onBack: () -> Unit,
+    onOpenFolder: (String) -> Unit,
+    onOpenReader: (sourcePath: String, startEntry: String?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val folder = remember(path) { File(path) }
+    val imageLoader = AppImageLoader.get(context)
+    val snackbar = remember { SnackbarHostState() }
+
+    var entries by remember(path) { mutableStateOf<List<BrowserEntry>?>(null) }
+    var refreshKey by remember { mutableIntStateOf(0) }
+    var selected by remember(path) { mutableStateOf(setOf<String>()) }
+    var deleteStep by remember { mutableStateOf(DeleteStep.NONE) }
+    var working by remember { mutableStateOf(false) }
+
+    LaunchedEffect(path, refreshKey) {
+        entries = withContext(Dispatchers.IO) {
+            LocalMedia.listChildren(folder).map { f ->
+                if (f.isDirectory) BrowserEntry(f, true, f.list()?.size ?: 0, 0L)
+                else BrowserEntry(f, false, 0, f.length())
+            }
+        }
+    }
+
+    val selectionMode = selected.isNotEmpty()
+    BackHandler(enabled = selectionMode) { selected = emptySet() }
+
+    fun toggle(entry: BrowserEntry) {
+        val key = entry.file.absolutePath
+        selected = if (key in selected) selected - key else selected + key
+    }
+
+    fun open(entry: BrowserEntry) {
+        val f = entry.file
+        when {
+            entry.isDirectory -> onOpenFolder(f.absolutePath)
+            LocalMedia.isImage(f.name) -> onOpenReader(folder.absolutePath, f.name)
+            LocalMedia.isReadableArchive(f.name) -> onOpenReader(f.absolutePath, null)
+            else -> Toast.makeText(context, "Can't open this file type", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val selectedEntries = entries.orEmpty().filter { it.file.absolutePath in selected }
+    val selectedFolders = selectedEntries.filter { it.isDirectory }
+
+    fun performDelete() {
+        deleteStep = DeleteStep.NONE
+        val targets = selectedEntries.map { it.file }
+        working = true
+        scope.launch {
+            val trash = TrashManager(InputFileManager.getTrashDir(context))
+            val failed = withContext(Dispatchers.IO) {
+                targets.count { runCatching { trash.moveToTrash(it) }.isFailure }
+            }
+            working = false
+            selected = emptySet()
+            refreshKey++
+            val moved = targets.size - failed
+            snackbar.showSnackbar(
+                if (failed == 0) "Moved $moved item(s) to Trash" else "Moved $moved item(s) to Trash, $failed failed"
+            )
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            if (selectionMode) {
+                SelectionBar(
+                    count = selected.size,
+                    onCancel = { selected = emptySet() },
+                    onSelectAll = { selected = entries.orEmpty().map { it.file.absolutePath }.toSet() },
+                    onDelete = { deleteStep = DeleteStep.CONFIRM },
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Primary) }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            folder.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        entries?.let {
+                            Text("${it.size} items · long-press to select", style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+
+            val list = entries
+            when {
+                list == null || working -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = Primary)
+                }
+                list.isEmpty() -> Text("This folder is empty.", color = OnSurfaceVariant, modifier = Modifier.padding(16.dp))
+                else -> LazyColumn(Modifier.fillMaxSize()) {
+                    items(list, key = { it.file.absolutePath }) { entry ->
+                        val isSelected = entry.file.absolutePath in selected
+                        EntryRow(
+                            entry = entry,
+                            imageLoader = imageLoader,
+                            selectionMode = selectionMode,
+                            isSelected = isSelected,
+                            onClick = { if (selectionMode) toggle(entry) else open(entry) },
+                            onLongClick = { toggle(entry) },
+                        )
+                        HorizontalDivider(color = Outline.copy(alpha = 0.4f))
+                    }
+                }
+            }
+        }
+        SnackbarHost(snackbar, modifier = Modifier.align(Alignment.BottomCenter))
+    }
+
+    when (deleteStep) {
+        DeleteStep.NONE -> {}
+        DeleteStep.CONFIRM -> AlertDialog(
+            onDismissRequest = { deleteStep = DeleteStep.NONE },
+            title = { Text("Move to Trash?", fontWeight = FontWeight.Bold) },
+            text = {
+                val files = selectedEntries.size - selectedFolders.size
+                Text(
+                    buildString {
+                        append("Move ")
+                        if (files > 0) append("$files file(s)")
+                        if (files > 0 && selectedFolders.isNotEmpty()) append(" and ")
+                        if (selectedFolders.isNotEmpty()) append("${selectedFolders.size} folder(s)")
+                        append(" to Trash? You can restore them from Configuration › Trash.")
+                    }
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (selectedFolders.isNotEmpty()) deleteStep = DeleteStep.CONFIRM_FOLDERS else performDelete()
+                }) { Text("Move to Trash") }
+            },
+            dismissButton = { TextButton(onClick = { deleteStep = DeleteStep.NONE }) { Text("Cancel") } },
+            containerColor = Surface,
+        )
+        DeleteStep.CONFIRM_FOLDERS -> AlertDialog(
+            onDismissRequest = { deleteStep = DeleteStep.NONE },
+            title = { Text("You are about to delete ${selectedFolders.size} folder(s)", fontWeight = FontWeight.Bold, color = Error) },
+            text = {
+                Column {
+                    Text("Each folder is moved to Trash with everything inside it:")
+                    Spacer(Modifier.height(8.dp))
+                    Column(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
+                        selectedFolders.forEach { entry ->
+                            Text("• ${entry.file.name} (${entry.childCount} items)", fontSize = 13.sp, color = OnSurfaceVariant)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = ::performDelete,
+                    colors = ButtonDefaults.buttonColors(containerColor = Error, contentColor = OnError),
+                ) { Text("Yes, delete folders", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { deleteStep = DeleteStep.NONE }) { Text("Cancel") } },
+            containerColor = Surface,
+        )
+    }
+}
+
+@Composable
+private fun SelectionBar(count: Int, onCancel: () -> Unit, onSelectAll: () -> Unit, onDelete: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(PrimaryContainer),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onCancel) { Icon(Icons.Default.Close, "Cancel selection", tint = Primary) }
+        Text("$count selected", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        IconButton(onClick = onSelectAll) { Icon(Icons.Default.SelectAll, "Select all", tint = Primary) }
+        IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, "Delete", tint = Error) }
+    }
+}
+
+@Composable
+private fun EntryRow(
+    entry: BrowserEntry,
+    imageLoader: ImageLoader,
+    selectionMode: Boolean,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val name = entry.file.name
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(if (isSelected) PrimaryContainer.copy(alpha = 0.5f) else Color.Transparent)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(vertical = 8.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (selectionMode) {
+            Checkbox(
+                checked = isSelected,
+                onCheckedChange = { onClick() },
+                colors = CheckboxDefaults.colors(checkedColor = Primary),
+            )
+        }
+        Box(
+            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(6.dp)).background(SurfaceVariant),
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                entry.isDirectory -> Icon(Icons.Default.Folder, null, tint = Primary)
+                LocalMedia.isImage(name) -> AsyncImage(
+                    model = entry.file,
+                    imageLoader = imageLoader,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(48.dp),
+                )
+                LocalMedia.isReadableArchive(name) -> Icon(Icons.Default.Archive, null, tint = Secondary)
+                else -> Icon(Icons.AutoMirrored.Filled.InsertDriveFile, null, tint = OnSurfaceVariant)
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                if (entry.isDirectory) "${entry.childCount} items" else formatBytes(entry.sizeBytes),
+                style = MaterialTheme.typography.bodySmall,
+                color = OnSurfaceVariant,
+            )
+        }
+    }
+}

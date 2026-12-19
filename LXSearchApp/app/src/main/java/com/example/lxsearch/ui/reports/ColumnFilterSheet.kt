@@ -1,0 +1,204 @@
+package com.example.lxsearch.ui.reports
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.lxsearch.core.ColumnFilter
+import com.example.lxsearch.core.TableData
+import com.example.lxsearch.core.TableQuery
+import com.example.lxsearch.theme.OnSurfaceVariant
+import com.example.lxsearch.theme.Primary
+import com.example.lxsearch.theme.Surface
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * Excel-style column menu: sort, and either a value checklist (when the column has few distinct
+ * values) or a "contains" text filter.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ColumnFilterSheet(
+    table: TableData,
+    column: Int,
+    query: TableQuery,
+    onQueryChange: (TableQuery) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val existing = query.filters[column]
+
+    // null until computed; empty list means "too many distinct values for a checklist".
+    var distinct by remember(column) { mutableStateOf<List<String>?>(null) }
+    var checked by remember(column) { mutableStateOf<Set<String>>(emptySet()) }
+    var valueSearch by remember(column) { mutableStateOf("") }
+    var containsText by remember(column) { mutableStateOf((existing as? ColumnFilter.Contains)?.text ?: "") }
+
+    LaunchedEffect(column) {
+        val values = withContext(Dispatchers.Default) { TableQuery.distinctValues(table, column) } ?: emptyList()
+        distinct = values
+        checked = (existing as? ColumnFilter.Values)?.values ?: values.toSet()
+    }
+
+    fun sort(ascending: Boolean?) {
+        onQueryChange(
+            if (ascending == null) query.copy(sortColumn = null) else query.copy(sortColumn = column, ascending = ascending)
+        )
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = Surface) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+            Text(table.columns[column], style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(12.dp))
+
+            Text("Sort", style = MaterialTheme.typography.labelMedium, color = OnSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val sortedHere = query.sortColumn == column
+                FilterChip(selected = sortedHere && query.ascending, onClick = { sort(true) }, label = { Text("A → Z") })
+                FilterChip(selected = sortedHere && !query.ascending, onClick = { sort(false) }, label = { Text("Z → A") })
+                if (sortedHere) {
+                    FilterChip(selected = false, onClick = { sort(null) }, label = { Text("No sort") })
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text("Filter", style = MaterialTheme.typography.labelMedium, color = OnSurfaceVariant)
+            Spacer(Modifier.height(4.dp))
+
+            val values = distinct
+            when {
+                values == null -> Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = Primary)
+                }
+                values.isNotEmpty() -> {
+                    OutlinedTextField(
+                        value = valueSearch,
+                        onValueChange = { valueSearch = it },
+                        placeholder = { Text("Search values") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    val shownValues = values.filter { it.contains(valueSearch, ignoreCase = true) }
+                    Row {
+                        TextButton(onClick = { checked = checked + shownValues }) { Text("Select all") }
+                        TextButton(onClick = { checked = checked - shownValues.toSet() }) { Text("Clear") }
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            "${checked.size} of ${values.size}",
+                            fontSize = 12.sp,
+                            color = OnSurfaceVariant,
+                            modifier = Modifier.align(Alignment.CenterVertically),
+                        )
+                    }
+                    LazyColumn(Modifier.heightIn(max = 280.dp)) {
+                        items(shownValues) { value ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable { checked = if (value in checked) checked - value else checked + value },
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = value in checked,
+                                    onCheckedChange = { checked = if (it) checked + value else checked - value },
+                                    colors = CheckboxDefaults.colors(checkedColor = Primary),
+                                )
+                                Text(value.ifEmpty { "(blank)" }, fontSize = 13.sp, maxLines = 2)
+                            }
+                        }
+                    }
+                }
+                else -> OutlinedTextField(
+                    value = containsText,
+                    onValueChange = { containsText = it },
+                    label = { Text("Contains") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = {
+                    onQueryChange(query.withFilter(column, null))
+                    onDismiss()
+                }) { Text("Clear filter") }
+                Spacer(Modifier.padding(4.dp))
+                Button(
+                    enabled = values != null,
+                    onClick = {
+                        val filter = when {
+                            values == null -> existing
+                            values.isNotEmpty() -> if (checked.size == values.size) null else ColumnFilter.Values(checked)
+                            containsText.isBlank() -> null
+                            else -> ColumnFilter.Contains(containsText)
+                        }
+                        onQueryChange(query.withFilter(column, filter))
+                        onDismiss()
+                    },
+                ) { Text("Apply") }
+            }
+        }
+    }
+}
+
+/** Full contents of one row as label/value pairs, with selectable text. */
+@Composable
+fun RowDetailsDialog(table: TableData, rowIndex: Int, onDismiss: () -> Unit) {
+    val row = table.rows[rowIndex]
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Row ${rowIndex + 1}", fontWeight = FontWeight.Bold) },
+        text = {
+            SelectionContainer {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    table.columns.forEachIndexed { index, name ->
+                        Text(name, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Primary)
+                        Text(row.getOrElse(index) { "" }.ifEmpty { "—" }, fontSize = 13.sp)
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        containerColor = Surface,
+    )
+}

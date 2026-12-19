@@ -232,6 +232,15 @@ pt.
     }
 
     /**
+     * Resolves the app's trash directory (/storage/emulated/0/LXSearch_Data/trash).
+     */
+    fun getTrashDir(context: Context): File {
+        val dir = File(getBaseDir(context), "trash")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    /**
      * Migrates files from legacy app-specific directory (/Android/data/com.example.lxsearch/files)
      * to the new public directory (/storage/emulated/0/LXSearch_Data) if present.
      */

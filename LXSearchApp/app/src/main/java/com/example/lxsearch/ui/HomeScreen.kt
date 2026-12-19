@@ -18,7 +18,11 @@ import androidx.navigation3.runtime.NavKey
 import com.example.lxsearch.*
 import com.example.lxsearch.service.LXJob
 import com.example.lxsearch.service.LXJobManager
+import com.example.lxsearch.core.TrashManager
+import com.example.lxsearch.data.InputFileManager
 import com.example.lxsearch.theme.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun HomeScreen(
@@ -29,6 +33,12 @@ fun HomeScreen(
     val jobState by LXJobManager.jobState.collectAsState()
     val runningJob = (jobState as? com.example.lxsearch.service.JobState.Running)
     var showCancelDialog by remember { mutableStateOf(false) }
+    val trashSummary by produceState<Pair<Int, Long>?>(initialValue = null) {
+        value = withContext(Dispatchers.IO) {
+            val items = TrashManager(InputFileManager.getTrashDir(context)).list()
+            items.size to items.sumOf { it.sizeBytes }
+        }
+    }
 
     Column(
         modifier = modifier
@@ -60,7 +70,8 @@ fun HomeScreen(
                         is LXJob.NameCircle -> onNavigate(NameCircleRoute)
                         is LXJob.MoveToTempScan,
                         is LXJob.MoveToTempMove,
-                        is LXJob.MoveToTempRemove -> onNavigate(MoveToTempRoute)
+                        is LXJob.MoveToTempRemove,
+                        is LXJob.MoveToTempMoveAndRemove -> onNavigate(MoveToTempRoute)
                         is LXJob.MoveFromSourceScan,
                         is LXJob.MoveFromSourceMove -> onNavigate(MoveFromSourceRoute)
                     }
@@ -178,6 +189,27 @@ fun HomeScreen(
             accentColor = Primary,
             onClick = { onNavigate(SearchRoute) }
         )
+        Spacer(Modifier.height(12.dp))
+
+        ActionCard(
+            title = "Search and View",
+            description = "Find a doujinshi in the V1 file list, browse its folder, read pages and clean up files",
+            accentColor = Secondary,
+            onClick = { onNavigate(SearchViewRoute) }
+        )
+
+        Spacer(Modifier.height(24.dp))
+
+        // ── Reports Section ──
+        SectionHeader("Reports")
+        Spacer(Modifier.height(8.dp))
+
+        ActionCard(
+            title = "View Reports",
+            description = "Open the CSV, JSON and TXT outputs as sortable, filterable tables",
+            accentColor = Primary,
+            onClick = { onNavigate(ReportsRoute) }
+        )
 
         Spacer(Modifier.height(24.dp))
 
@@ -211,6 +243,16 @@ fun HomeScreen(
             description = "Customize folder regexes, bracket filters, and chapter separators",
             accentColor = Secondary,
             onClick = { onNavigate(InputFilesRoute()) }
+        )
+        Spacer(Modifier.height(12.dp))
+
+        ActionCard(
+            title = "Trash",
+            description = trashSummary?.let { (count, size) ->
+                if (count == 0) "Trash is empty" else "$count items · ${formatBytes(size)} · restore or empty"
+            } ?: "Restore deleted files or empty the trash",
+            accentColor = Error,
+            onClick = { onNavigate(TrashRoute) }
         )
 
         Spacer(Modifier.height(32.dp))

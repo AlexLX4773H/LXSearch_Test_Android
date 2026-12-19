@@ -84,6 +84,12 @@ dependencies {
   implementation(libs.androidx.navigation3.runtime)
   implementation(libs.androidx.lifecycle.viewmodel.navigation3)
 
+  // Image loading (reader, thumbnails)
+  implementation(libs.coil.compose)
+
+  // JSON parsing for the report viewer (JVM-testable, unlike org.json)
+  implementation(libs.kotlinx.serialization.json)
+
   // SMB client
   implementation("com.hierynomus:smbj:0.13.0")
 }

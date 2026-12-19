@@ -152,8 +152,11 @@ object MoveToTemp {
                 logs.add("  FROM: ${info.originalPath}")
                 logs.add("  TO:   ${info.newPath}")
 
-                source.renameTo(target)
-                movedCount++
+                if (source.renameTo(target)) {
+                    movedCount++
+                } else {
+                    logs.add("ERROR: could not move $name (target may already exist)")
+                }
             } catch (e: Exception) {
                 logs.add("ERROR moving $name: ${e.message}")
             }

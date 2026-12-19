@@ -2,6 +2,7 @@ package com.example.lxsearch
 
 import android.content.Intent
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
@@ -22,6 +23,12 @@ import com.example.lxsearch.ui.MoveFromSourceScreen
 import com.example.lxsearch.ui.MoveToTempScreen
 import com.example.lxsearch.ui.NameCircleScreen
 import com.example.lxsearch.ui.SearchScreen
+import com.example.lxsearch.ui.TrashScreen
+import com.example.lxsearch.ui.reports.ReportViewerScreen
+import com.example.lxsearch.ui.reports.ReportsScreen
+import com.example.lxsearch.ui.searchview.FolderBrowserScreen
+import com.example.lxsearch.ui.searchview.ReaderScreen
+import com.example.lxsearch.ui.searchview.SearchViewScreen
 
 @Composable
 fun MainNavigation() {
@@ -40,7 +47,8 @@ fun MainNavigation() {
                     is LXJob.NameCircle -> backStack.add(NameCircleRoute)
                     is LXJob.MoveToTempScan,
                     is LXJob.MoveToTempMove,
-                    is LXJob.MoveToTempRemove -> backStack.add(MoveToTempRoute)
+                    is LXJob.MoveToTempRemove,
+                    is LXJob.MoveToTempMoveAndRemove -> backStack.add(MoveToTempRoute)
                     is LXJob.MoveFromSourceScan,
                     is LXJob.MoveFromSourceMove -> backStack.add(MoveFromSourceRoute)
                     null -> {}
@@ -101,6 +109,52 @@ fun MainNavigation() {
                 MoveFromSourceScreen(
                     onBack = { backStack.removeLastOrNull() },
                     onNavigateToInputFiles = { fileName -> backStack.add(InputFilesRoute(fileName)) },
+                    modifier = screenModifier
+                )
+            }
+            entry<SearchViewRoute> {
+                SearchViewScreen(
+                    onBack = { backStack.removeLastOrNull() },
+                    onOpenFolder = { path -> backStack.add(FolderBrowserRoute(path)) },
+                    onOpenReader = { source, start -> backStack.add(ReaderRoute(source, start)) },
+                    modifier = screenModifier
+                )
+            }
+            entry<FolderBrowserRoute> { route ->
+                FolderBrowserScreen(
+                    path = route.path,
+                    onBack = { backStack.removeLastOrNull() },
+                    onOpenFolder = { path -> backStack.add(FolderBrowserRoute(path)) },
+                    onOpenReader = { source, start -> backStack.add(ReaderRoute(source, start)) },
+                    modifier = screenModifier
+                )
+            }
+            entry<ReaderRoute> { route ->
+                // Full-bleed: no safe-drawing or side padding while reading.
+                ReaderScreen(
+                    sourcePath = route.sourcePath,
+                    startEntry = route.startEntry,
+                    onBack = { backStack.removeLastOrNull() },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            entry<TrashRoute> {
+                TrashScreen(
+                    onBack = { backStack.removeLastOrNull() },
+                    modifier = screenModifier
+                )
+            }
+            entry<ReportsRoute> {
+                ReportsScreen(
+                    onBack = { backStack.removeLastOrNull() },
+                    onOpenReport = { fileName -> backStack.add(ReportViewerRoute(fileName)) },
+                    modifier = screenModifier
+                )
+            }
+            entry<ReportViewerRoute> { route ->
+                ReportViewerScreen(
+                    fileName = route.fileName,
+                    onBack = { backStack.removeLastOrNull() },
                     modifier = screenModifier
                 )
             }

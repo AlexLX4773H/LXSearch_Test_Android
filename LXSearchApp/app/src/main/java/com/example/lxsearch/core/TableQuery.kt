@@ -1,0 +1,52 @@
+package com.example.lxsearch.core
+
+/** Per-column filter in the report viewer, like Excel's column filter. */
+sealed interface ColumnFilter {
+    /** Keep rows whose cell contains [text], case-insensitively. */
+    data class Contains(val text: String) : ColumnFilter
+
+    /** Keep rows whose cell is exactly one of [values]. */
+    data class Values(val values: Set<String>) : ColumnFilter
+}
+
+/** Sort + filter state of a table. Immutable; [apply] returns the visible row indices in order. */
+data class TableQuery(
+    val sortColumn: Int? = null,
+    val ascending: Boolean = true,
+    val search: String = "",
+    val filters: Map<Int, ColumnFilter> = emptyMap(),
+) {
+    val hasActiveFilters: Boolean get() = filters.isNotEmpty() || search.isNotBlank()
+
+    fun withFilter(column: Int, filter: ColumnFilter?): TableQuery =
+        copy(filters = if (filter == null) filters - column else filters + (column to filter))
+
+    fun apply(table: TableData): List<Int> {
+        val needle = search.trim().lowercase()
+        val visible = table.rows.indices.filter { index ->
+            val row = table.rows[index]
+            val matchesSearch = needle.isEmpty() || row.any { it.lowercase().contains(needle) }
+            matchesSearch && filters.all { (column, filter) -> matches(row.getOrElse(column) { "" }, filter) }
+        }
+        val column = sortColumn ?: return visible
+        val byCell = compareBy<Int, String>(NaturalOrderComparator) { table.rows[it].getOrElse(column) { "" } }
+        return visible.sortedWith(if (ascending) byCell else byCell.reversed())
+    }
+
+    private fun matches(cell: String, filter: ColumnFilter): Boolean = when (filter) {
+        is ColumnFilter.Contains -> filter.text.isBlank() || cell.contains(filter.text.trim(), ignoreCase = true)
+        is ColumnFilter.Values -> cell in filter.values
+    }
+
+    companion object {
+        /** Distinct values of a column, natural-sorted, or null if there are more than [limit]. */
+        fun distinctValues(table: TableData, column: Int, limit: Int = 300): List<String>? {
+            val values = LinkedHashSet<String>()
+            for (row in table.rows) {
+                values.add(row.getOrElse(column) { "" })
+                if (values.size > limit) return null
+            }
+            return values.sortedWith(NaturalOrderComparator)
+        }
+    }
+}

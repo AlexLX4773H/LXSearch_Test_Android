@@ -33,6 +33,13 @@ sealed interface LXJob {
         override val title: String = "Remove Empty Folders"
     }
 
+    data class MoveToTempMoveAndRemove(
+        val items: Map<String, MoveToTemp.MoveInfo>,
+        val folders: Map<String, String>
+    ) : LXJob {
+        override val title: String = "Move & Remove Empty"
+    }
+
     data object MoveFromSourceScan : LXJob {
         override val title: String = "Move From Source (Scan)"
     }

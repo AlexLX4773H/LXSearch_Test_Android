@@ -27,8 +27,10 @@ class SearchEngine {
      * Loads the CSV data and exclusion separators.
      * @param outputDir Directory containing filename_list.csv
      * @param inputDir Directory containing exclude_input_chapter_sep.txt
+     * @param preferCsv Read filename_list.csv (V1 output) even when list.txt exists; list.txt is
+     *   also rewritten by Create File List V2.
      */
-    fun load(outputDir: File, inputDir: File): Boolean {
+    fun load(outputDir: File, inputDir: File, preferCsv: Boolean = false): Boolean {
         listDictData.clear()
         excludeInputChapterSep.clear()
 
@@ -47,7 +49,7 @@ class SearchEngine {
         val listFile = File(outputDir, "list.txt")
         val csvFile = File(outputDir, "filename_list.csv")
 
-        if (listFile.exists()) {
+        if (listFile.exists() && !(preferCsv && csvFile.exists())) {
             try {
                 BufferedReader(FileReader(listFile, Charsets.UTF_8)).use { reader ->
                     reader.forEachLine { line ->
@@ -89,7 +91,7 @@ class SearchEngine {
                         if (index < values.size) {
                             if (header in LIST_CSV_HEADERS_THAT_ARE_LIST) {
                                 // Parse list string like "['item1', 'item2']"
-                                entry[header] = parseListString(values[index])
+                                entry[header] = parsePythonListString(values[index])
                             } else {
                                 entry[header] = values[index]
                             }
@@ -107,19 +109,6 @@ class SearchEngine {
 
     fun isDataLoaded(): Boolean = isLoaded
     fun getDataCount(): Int = listDictData.size
-
-    /**
-     * Parses a Python list string representation into a Kotlin list.
-     * e.g., "['item1', 'item2']" -> ["item1", "item2"]
-     */
-    private fun parseListString(input: String): List<String> {
-        val trimmed = input.trim()
-        if (trimmed == "[]" || trimmed.isEmpty()) return emptyList()
-        // Remove outer brackets and split
-        val inner = trimmed.removePrefix("[").removeSuffix("]")
-        return inner.split(",").map { it.trim().removeSurrounding("'").removeSurrounding("\"") }
-            .filter { it.isNotEmpty() }
-    }
 
     /**
      * Searches the loaded data.

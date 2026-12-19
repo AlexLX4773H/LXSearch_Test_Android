@@ -1,75 +1,88 @@
 package com.example.lxsearch.ui
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.lxsearch.core.MoveToTemp
-import com.example.lxsearch.theme.*
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import com.example.lxsearch.service.JobState
+import com.example.lxsearch.service.LXJob
+import com.example.lxsearch.service.LXJobManager
+import com.example.lxsearch.service.ScanSessionStore
+import com.example.lxsearch.theme.Background
+import com.example.lxsearch.theme.Error
+import com.example.lxsearch.theme.OnError
+import com.example.lxsearch.theme.OnSurfaceVariant
+import com.example.lxsearch.theme.OnTertiary
+import com.example.lxsearch.theme.OnTertiaryContainer
+import com.example.lxsearch.theme.Primary
+import com.example.lxsearch.theme.Surface
+import com.example.lxsearch.theme.SurfaceVariant
+import com.example.lxsearch.theme.Tertiary
+import com.example.lxsearch.theme.TertiaryContainer
+
+private fun LXJob?.isMoveToTempScan() = this is LXJob.MoveToTempScan
+private fun LXJob?.isMoveToTempExecution() =
+    this is LXJob.MoveToTempMove || this is LXJob.MoveToTempRemove || this is LXJob.MoveToTempMoveAndRemove
+
+private enum class PendingAction { MOVE, REMOVE, MOVE_AND_REMOVE }
 
 @Composable
 fun MoveToTempScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val jobState by com.example.lxsearch.service.LXJobManager.jobState.collectAsState()
-    val allLogs by com.example.lxsearch.service.LXJobManager.recentLogs.collectAsState()
+    val context = LocalContext.current
+    val jobState by LXJobManager.jobState.collectAsState()
+    val allLogs by LXJobManager.recentLogs.collectAsState()
+    val session by ScanSessionStore.moveToTemp.collectAsState()
 
-    var scanResult by remember { mutableStateOf<MoveToTemp.ScanResult?>(null) }
-    var showMoveDialog by remember { mutableStateOf(false) }
-    var showRemoveDialog by remember { mutableStateOf(false) }
-    var phase by remember { mutableStateOf("idle") } // idle, scanned, moved, removed
+    var pendingAction by remember { mutableStateOf<PendingAction?>(null) }
 
-    val currentJob = (jobState as? com.example.lxsearch.service.JobState.Running)?.job
-    val completedState = jobState as? com.example.lxsearch.service.JobState.Completed
-    val isAnyJobRunning = jobState is com.example.lxsearch.service.JobState.Running
-    val isScanningJob = currentJob is com.example.lxsearch.service.LXJob.MoveToTempScan
-    val isExecutingJob = currentJob is com.example.lxsearch.service.LXJob.MoveToTempMove ||
-            currentJob is com.example.lxsearch.service.LXJob.MoveToTempRemove
-    val isThisJobRunning = isScanningJob || isExecutingJob
-    val isThisJobCompleted = completedState?.job is com.example.lxsearch.service.LXJob.MoveToTempScan ||
-            completedState?.job is com.example.lxsearch.service.LXJob.MoveToTempMove ||
-            completedState?.job is com.example.lxsearch.service.LXJob.MoveToTempRemove
-    val recentLogs = if (isThisJobRunning || isThisJobCompleted) allLogs else emptyList()
-
-    LaunchedEffect(jobState) {
-        val completed = jobState as? com.example.lxsearch.service.JobState.Completed
-        if (completed != null) {
-            when (completed.job) {
-                is com.example.lxsearch.service.LXJob.MoveToTempScan -> {
-                    (completed.resultData as? MoveToTemp.ScanResult)?.let {
-                        scanResult = it
-                        phase = "scanned"
-                    }
-                }
-                is com.example.lxsearch.service.LXJob.MoveToTempMove -> {
-                    phase = "moved"
-                }
-                is com.example.lxsearch.service.LXJob.MoveToTempRemove -> {
-                    phase = "removed"
-                }
-                else -> {}
-            }
-        }
-    }
+    val job = jobState.jobOrNull
+    val isAnyJobRunning = jobState is JobState.Running
+    val isScanning = isAnyJobRunning && job.isMoveToTempScan()
+    val isExecuting = isAnyJobRunning && job.isMoveToTempExecution()
+    val lastExecutionFinished = !isAnyJobRunning && job.isMoveToTempExecution()
+    val failure = (jobState as? JobState.Failed)?.takeIf { job.isMoveToTempScan() || job.isMoveToTempExecution() }
+    val showLog = (isExecuting || lastExecutionFinished) && allLogs.isNotEmpty()
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Top bar
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -87,7 +100,6 @@ fun MoveToTempScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        // Description
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
@@ -103,34 +115,34 @@ fun MoveToTempScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        // Scan Button
-        if (phase == "idle") {
+        // Always visible unless an execution job of this screen is running, so the screen is never blank.
+        if (!isExecuting) {
             Button(
-                onClick = {
-                    com.example.lxsearch.service.LXJobManager.startJob(
-                        context,
-                        com.example.lxsearch.service.LXJob.MoveToTempScan
-                    )
-                },
+                onClick = { LXJobManager.startJob(context, LXJob.MoveToTempScan) },
                 enabled = !isAnyJobRunning,
                 modifier = Modifier.fillMaxWidth().height(48.dp),
                 shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Tertiary),
+                colors = ButtonDefaults.buttonColors(containerColor = Tertiary, contentColor = OnTertiary),
             ) {
-                if (isScanningJob) {
+                if (isScanning) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp), color = OnTertiary, strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
                     Text("Scanning in background...", color = OnTertiary)
                 } else {
-                    Text("Scan for Empty/Incomplete Folders", color = OnTertiary, fontWeight = FontWeight.SemiBold)
+                    val label = if (session == null) "Scan for Empty/Incomplete Folders" else "Scan Again"
+                    Text(label, color = OnTertiary, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
 
-        scanResult?.let { result ->
-            Spacer(Modifier.height(8.dp))
+        failure?.let { JobErrorCard("${it.job.title} failed: ${it.errorMessage}") }
 
-            // Summary
+        session?.let { current ->
+            val result = current.scan
+            val moveCount = result.moveItems.size
+            val removeCount = result.emptyFolders.size
+
+            Spacer(Modifier.height(8.dp))
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
@@ -139,83 +151,66 @@ fun MoveToTempScreen(
                 Column(modifier = Modifier.padding(12.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Items to Move", color = OnTertiaryContainer)
-                        Text("${result.moveItems.size}", color = OnTertiaryContainer, fontWeight = FontWeight.Bold)
+                        Text("$moveCount", color = OnTertiaryContainer, fontWeight = FontWeight.Bold)
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Empty Folders to Remove", color = OnTertiaryContainer)
-                        Text("${result.emptyFolders.size}", color = OnTertiaryContainer, fontWeight = FontWeight.Bold)
+                        Text("$removeCount", color = OnTertiaryContainer, fontWeight = FontWeight.Bold)
                     }
                 }
             }
 
             Spacer(Modifier.height(8.dp))
-
-            // Action buttons
-            if (phase == "scanned") {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { showMoveDialog = true },
-                        enabled = result.moveItems.isNotEmpty() && !isAnyJobRunning,
-                        modifier = Modifier.weight(1f).height(44.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Tertiary),
-                    ) {
-                        Text("Move (${result.moveItems.size})", color = OnTertiary, fontWeight = FontWeight.SemiBold)
-                    }
-                    OutlinedButton(
-                        onClick = { showRemoveDialog = true },
-                        enabled = result.emptyFolders.isNotEmpty() && !isAnyJobRunning,
-                        modifier = Modifier.weight(1f).height(44.dp),
-                        shape = RoundedCornerShape(10.dp),
-                    ) {
-                        Text("Remove Empty (${result.emptyFolders.size})", color = Error, fontWeight = FontWeight.SemiBold)
-                    }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { pendingAction = PendingAction.MOVE },
+                    enabled = moveCount > 0 && !current.moveDone && !isAnyJobRunning,
+                    modifier = Modifier.weight(1f).height(44.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Tertiary, contentColor = OnTertiary),
+                ) {
+                    Text(
+                        if (current.moveDone) "Moved ✓" else "Move ($moveCount)",
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                val removeEnabled = removeCount > 0 && !current.removeDone && !isAnyJobRunning
+                OutlinedButton(
+                    onClick = { pendingAction = PendingAction.REMOVE },
+                    enabled = removeEnabled,
+                    modifier = Modifier.weight(1f).height(44.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Error),
+                ) {
+                    Text(
+                        if (current.removeDone) "Removed ✓" else "Remove Empty ($removeCount)",
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
-
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = { pendingAction = PendingAction.MOVE_AND_REMOVE },
+                enabled = (moveCount > 0 || removeCount > 0) && !current.moveDone && !current.removeDone && !isAnyJobRunning,
+                modifier = Modifier.fillMaxWidth().height(44.dp),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Tertiary, contentColor = OnTertiary),
+            ) {
+                Text("Move & Remove ($moveCount + $removeCount)", fontWeight = FontWeight.SemiBold)
+            }
             Spacer(Modifier.height(8.dp))
 
-            // Execution logs
-            if (recentLogs.isNotEmpty() && (phase == "moved" || phase == "removed" || isExecutingJob)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Execution Log", style = MaterialTheme.typography.labelMedium, color = OnSurfaceVariant)
-                    if (recentLogs.isNotEmpty() && !isAnyJobRunning) {
-                        Text(
-                            "Clear",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Primary,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable {
-                                com.example.lxsearch.service.LXJobManager.clearLogs()
-                                com.example.lxsearch.service.LXJobManager.resetToIdle()
-                            }
-                        )
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = Background),
-                ) {
-                    LazyColumn(modifier = Modifier.heightIn(max = 200.dp).padding(12.dp)) {
-                        items(recentLogs) { line ->
-                            Text(
-                                text = line, fontFamily = FontFamily.Monospace, fontSize = 11.sp,
-                                color = if (line.startsWith("ERROR")) Error else if (line.contains("Moved") || line.contains("Removed") || line.startsWith("✓")) Success else OnSurfaceVariant,
-                                modifier = Modifier.padding(vertical = 1.dp),
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
+            if (showLog) {
+                ExecutionLogSection(
+                    logs = allLogs,
+                    canClear = !isAnyJobRunning,
+                    onClear = {
+                        LXJobManager.clearLogs()
+                        LXJobManager.resetToIdle()
+                    },
+                )
             }
 
-            // Scan logs
             Text("Scan Details", style = MaterialTheme.typography.labelMedium, color = OnSurfaceVariant)
             Spacer(Modifier.height(4.dp))
             Card(
@@ -233,54 +228,75 @@ fun MoveToTempScreen(
                 }
             }
         }
+
+        // Execution log without a session (e.g. the app process was restarted mid-job).
+        if (session == null && showLog) {
+            Spacer(Modifier.height(8.dp))
+            ExecutionLogSection(
+                logs = allLogs,
+                canClear = !isAnyJobRunning,
+                onClear = {
+                    LXJobManager.clearLogs()
+                    LXJobManager.resetToIdle()
+                },
+            )
+        }
     }
 
-    // Confirmation dialogs
-    if (showMoveDialog) {
+    val action = pendingAction
+    val scan = session?.scan
+    if (action != null && scan != null) {
+        val moveCount = scan.moveItems.size
+        val removeCount = scan.emptyFolders.size
+        val (title, message, confirmLabel, isDestructive) = when (action) {
+            PendingAction.MOVE -> DialogText(
+                "Confirm Move",
+                "Move $moveCount items to temp destinations in the background?",
+                "Move",
+                false,
+            )
+            PendingAction.REMOVE -> DialogText(
+                "Confirm Remove",
+                "Remove $removeCount empty folders in the background? This cannot be undone.",
+                "Remove",
+                true,
+            )
+            PendingAction.MOVE_AND_REMOVE -> DialogText(
+                "Confirm Move & Remove",
+                "First move $moveCount items to temp destinations, then remove $removeCount empty parent folders. Removing cannot be undone.",
+                "Move & Remove",
+                true,
+            )
+        }
         AlertDialog(
-            onDismissRequest = { showMoveDialog = false },
-            title = { Text("Confirm Move", fontWeight = FontWeight.Bold) },
-            text = { Text("Move ${scanResult?.moveItems?.size ?: 0} items to temp destinations in the background?") },
+            onDismissRequest = { pendingAction = null },
+            title = { Text(title, fontWeight = FontWeight.Bold, color = if (isDestructive) Error else MaterialTheme.colorScheme.onSurface) },
+            text = { Text(message) },
             confirmButton = {
                 Button(
                     onClick = {
-                        showMoveDialog = false
-                        com.example.lxsearch.service.LXJobManager.startJob(
-                            context,
-                            com.example.lxsearch.service.LXJob.MoveToTempMove(scanResult!!.moveItems)
-                        )
+                        pendingAction = null
+                        val newJob = when (action) {
+                            PendingAction.MOVE -> LXJob.MoveToTempMove(scan.moveItems)
+                            PendingAction.REMOVE -> LXJob.MoveToTempRemove(scan.emptyFolders)
+                            PendingAction.MOVE_AND_REMOVE -> LXJob.MoveToTempMoveAndRemove(scan.moveItems, scan.emptyFolders)
+                        }
+                        LXJobManager.startJob(context, newJob)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Tertiary),
-                ) { Text("Move", color = OnTertiary) }
+                    colors = ButtonDefaults.buttonColors(containerColor = if (isDestructive) Error else Tertiary),
+                ) { Text(confirmLabel, color = if (isDestructive) OnError else OnTertiary) }
             },
             dismissButton = {
-                TextButton(onClick = { showMoveDialog = false }) { Text("Cancel") }
-            },
-            containerColor = Surface,
-        )
-    }
-
-    if (showRemoveDialog) {
-        AlertDialog(
-            onDismissRequest = { showRemoveDialog = false },
-            title = { Text("Confirm Remove", fontWeight = FontWeight.Bold, color = Error) },
-            text = { Text("Remove ${scanResult?.emptyFolders?.size ?: 0} empty folders in the background? This cannot be undone.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showRemoveDialog = false
-                        com.example.lxsearch.service.LXJobManager.startJob(
-                            context,
-                            com.example.lxsearch.service.LXJob.MoveToTempRemove(scanResult!!.emptyFolders)
-                        )
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Error),
-                ) { Text("Remove", color = OnError) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRemoveDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { pendingAction = null }) { Text("Cancel") }
             },
             containerColor = Surface,
         )
     }
 }
+
+private data class DialogText(
+    val title: String,
+    val message: String,
+    val confirmLabel: String,
+    val isDestructive: Boolean,
+)

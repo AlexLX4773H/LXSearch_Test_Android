@@ -1,7 +1,5 @@
 package com.example.lxsearch.ui
 
-import androidx.activity.ComponentActivity
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -18,12 +16,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.lxsearch.MainActivity
-import com.example.lxsearch.core.MoveFromSource
+import com.example.lxsearch.service.JobState
+import com.example.lxsearch.service.LXJob
+import com.example.lxsearch.service.LXJobManager
+import com.example.lxsearch.service.ScanSessionStore
 import com.example.lxsearch.theme.*
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @Composable
 fun MoveFromSourceScreen(
@@ -31,41 +28,20 @@ fun MoveFromSourceScreen(
     onNavigateToInputFiles: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val jobState by com.example.lxsearch.service.LXJobManager.jobState.collectAsState()
-    val allLogs by com.example.lxsearch.service.LXJobManager.recentLogs.collectAsState()
+    val context = LocalContext.current
+    val jobState by LXJobManager.jobState.collectAsState()
+    val allLogs by LXJobManager.recentLogs.collectAsState()
+    val session by ScanSessionStore.moveFromSource.collectAsState()
 
-    var scanResult by remember { mutableStateOf<MoveFromSource.ScanResult?>(null) }
     var showMoveDialog by remember { mutableStateOf(false) }
-    var phase by remember { mutableStateOf("idle") }
 
-    val currentJob = (jobState as? com.example.lxsearch.service.JobState.Running)?.job
-    val completedState = jobState as? com.example.lxsearch.service.JobState.Completed
-    val isAnyJobRunning = jobState is com.example.lxsearch.service.JobState.Running
-    val isScanningJob = currentJob is com.example.lxsearch.service.LXJob.MoveFromSourceScan
-    val isExecutingJob = currentJob is com.example.lxsearch.service.LXJob.MoveFromSourceMove
-    val isThisJobRunning = isScanningJob || isExecutingJob
-    val isThisJobCompleted = completedState?.job is com.example.lxsearch.service.LXJob.MoveFromSourceScan ||
-            completedState?.job is com.example.lxsearch.service.LXJob.MoveFromSourceMove
-    val recentLogs = if (isThisJobRunning || isThisJobCompleted) allLogs else emptyList()
-
-    LaunchedEffect(jobState) {
-        val completed = jobState as? com.example.lxsearch.service.JobState.Completed
-        if (completed != null) {
-            when (completed.job) {
-                is com.example.lxsearch.service.LXJob.MoveFromSourceScan -> {
-                    (completed.resultData as? MoveFromSource.ScanResult)?.let {
-                        scanResult = it
-                        phase = "scanned"
-                    }
-                }
-                is com.example.lxsearch.service.LXJob.MoveFromSourceMove -> {
-                    phase = "moved"
-                }
-                else -> {}
-            }
-        }
-    }
+    val job = jobState.jobOrNull
+    val isAnyJobRunning = jobState is JobState.Running
+    val isScanningJob = isAnyJobRunning && job is LXJob.MoveFromSourceScan
+    val isExecutingJob = isAnyJobRunning && job is LXJob.MoveFromSourceMove
+    val lastExecutionFinished = !isAnyJobRunning && job is LXJob.MoveFromSourceMove
+    val failure = (jobState as? JobState.Failed)?.takeIf { job is LXJob.MoveFromSourceScan || job is LXJob.MoveFromSourceMove }
+    val showLog = (isExecutingJob || lastExecutionFinished) && allLogs.isNotEmpty()
 
     Column(modifier = modifier.fillMaxSize()) {
         // Top bar
@@ -108,31 +84,41 @@ fun MoveFromSourceScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        // Scan Button
-        if (phase == "idle") {
+        // Always visible unless the move itself is running, so the screen is never blank.
+        if (!isExecutingJob) {
             Button(
-                onClick = {
-                    com.example.lxsearch.service.LXJobManager.startJob(
-                        context,
-                        com.example.lxsearch.service.LXJob.MoveFromSourceScan
-                    )
-                },
+                onClick = { LXJobManager.startJob(context, LXJob.MoveFromSourceScan) },
                 enabled = !isAnyJobRunning,
                 modifier = Modifier.fillMaxWidth().height(48.dp),
                 shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Tertiary),
+                colors = ButtonDefaults.buttonColors(containerColor = Tertiary, contentColor = OnTertiary),
             ) {
                 if (isScanningJob) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp), color = OnTertiary, strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
-                    Text("Scanning in background...", color = OnTertiary)
+                    Text("Scanning in background...")
                 } else {
-                    Text("Scan & Match Sources", color = OnTertiary, fontWeight = FontWeight.SemiBold)
+                    Text(if (session == null) "Scan & Match Sources" else "Scan Again", fontWeight = FontWeight.SemiBold)
                 }
             }
         }
 
-        scanResult?.let { result ->
+        failure?.let { JobErrorCard("${it.job.title} failed: ${it.errorMessage}") }
+
+        if (session == null && showLog) {
+            Spacer(Modifier.height(8.dp))
+            ExecutionLogSection(
+                logs = allLogs,
+                canClear = !isAnyJobRunning,
+                onClear = {
+                    LXJobManager.clearLogs()
+                    LXJobManager.resetToIdle()
+                },
+            )
+        }
+
+        session?.let { current ->
+            val result = current.scan
             Spacer(Modifier.height(8.dp))
 
             // Summary
@@ -151,59 +137,33 @@ fun MoveFromSourceScreen(
             }
 
             // Move button
-            if (phase == "scanned" && result.items.isNotEmpty()) {
+            if (result.items.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
                 Button(
                     onClick = { showMoveDialog = true },
-                    enabled = !isAnyJobRunning,
+                    enabled = !current.moveDone && !isAnyJobRunning,
                     modifier = Modifier.fillMaxWidth().height(44.dp),
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Tertiary),
+                    colors = ButtonDefaults.buttonColors(containerColor = Tertiary, contentColor = OnTertiary),
                 ) {
-                    Text("Move ${result.items.size} Items", color = OnTertiary, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (current.moveDone) "Moved ✓" else "Move ${result.items.size} Items",
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
 
             Spacer(Modifier.height(8.dp))
 
-            // Execution logs
-            if (recentLogs.isNotEmpty() && (phase == "moved" || isExecutingJob)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Execution Log", style = MaterialTheme.typography.labelMedium, color = OnSurfaceVariant)
-                    if (recentLogs.isNotEmpty() && !isAnyJobRunning) {
-                        Text(
-                            "Clear",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Primary,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable {
-                                com.example.lxsearch.service.LXJobManager.clearLogs()
-                                com.example.lxsearch.service.LXJobManager.resetToIdle()
-                            }
-                        )
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = Background),
-                ) {
-                    LazyColumn(modifier = Modifier.heightIn(max = 200.dp).padding(12.dp)) {
-                        items(recentLogs) { line ->
-                            Text(
-                                text = line, fontFamily = FontFamily.Monospace, fontSize = 11.sp,
-                                color = if (line.startsWith("ERROR")) Error else if (line.contains("Moved") || line.startsWith("✓")) Success else OnSurfaceVariant,
-                                modifier = Modifier.padding(vertical = 1.dp),
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
+            if (showLog) {
+                ExecutionLogSection(
+                    logs = allLogs,
+                    canClear = !isAnyJobRunning,
+                    onClear = {
+                        LXJobManager.clearLogs()
+                        LXJobManager.resetToIdle()
+                    },
+                )
             }
 
             // Matched items list
@@ -269,15 +229,12 @@ fun MoveFromSourceScreen(
         AlertDialog(
             onDismissRequest = { showMoveDialog = false },
             title = { Text("Confirm Move", fontWeight = FontWeight.Bold) },
-            text = { Text("Move ${scanResult?.items?.size ?: 0} items to their matched series folders in the background?") },
+            text = { Text("Move ${session?.scan?.items?.size ?: 0} items to their matched series folders in the background?") },
             confirmButton = {
                 Button(
                     onClick = {
                         showMoveDialog = false
-                        com.example.lxsearch.service.LXJobManager.startJob(
-                            context,
-                            com.example.lxsearch.service.LXJob.MoveFromSourceMove(scanResult!!.items)
-                        )
+                        session?.let { LXJobManager.startJob(context, LXJob.MoveFromSourceMove(it.scan.items)) }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Tertiary),
                 ) { Text("Move", color = OnTertiary) }

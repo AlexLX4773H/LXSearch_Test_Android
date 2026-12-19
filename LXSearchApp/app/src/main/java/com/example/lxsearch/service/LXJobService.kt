@@ -144,26 +144,42 @@ class LXJobService : Service() {
                     val result = MoveToTemp.scan()
                     summary = "Found ${result.moveItems.size} items to move, ${result.emptyFolders.size} empty folders."
                     resultData = result
+                    ScanSessionStore.setMoveToTempScan(result)
                 }
                 is LXJob.MoveToTempMove -> {
                     updateProgress("Moving ${job.items.size} items to temp...")
                     val logs = MoveToTemp.executeMove(job.items)
                     logs.forEach { LXJobManager.addLog(it) }
-                    summary = "Moved ${job.items.size} items to temp destinations."
+                    summary = logs.lastOrNull() ?: "Move finished."
                     resultData = logs
+                    ScanSessionStore.markMoveToTempDone(move = true)
                 }
                 is LXJob.MoveToTempRemove -> {
                     updateProgress("Removing ${job.folders.size} empty folders...")
                     val logs = MoveToTemp.executeRemove(job.folders)
                     logs.forEach { LXJobManager.addLog(it) }
-                    summary = "Removed ${job.folders.size} empty folders."
+                    summary = logs.lastOrNull() ?: "Remove finished."
                     resultData = logs
+                    ScanSessionStore.markMoveToTempDone(remove = true)
+                }
+                is LXJob.MoveToTempMoveAndRemove -> {
+                    updateProgress("Moving ${job.items.size} items to temp...")
+                    val moveLogs = MoveToTemp.executeMove(job.items)
+                    moveLogs.forEach { LXJobManager.addLog(it) }
+                    if (isCancelledCheck()) throw java.util.concurrent.CancellationException("Move & Remove aborted by user")
+                    updateProgress("Removing ${job.folders.size} empty folders...")
+                    val removeLogs = MoveToTemp.executeRemove(job.folders)
+                    removeLogs.forEach { LXJobManager.addLog(it) }
+                    summary = listOfNotNull(moveLogs.lastOrNull(), removeLogs.lastOrNull()).joinToString(" ")
+                    resultData = moveLogs + removeLogs
+                    ScanSessionStore.markMoveToTempDone(move = true, remove = true)
                 }
                 is LXJob.MoveFromSourceScan -> {
                     updateProgress("Scanning source releases...")
                     val result = MoveFromSource.scan(outputDir, inputDir)
                     summary = "Matched ${result.items.size} items to series folders."
                     resultData = result
+                    ScanSessionStore.setMoveFromSourceScan(result)
                 }
                 is LXJob.MoveFromSourceMove -> {
                     updateProgress("Moving ${job.items.size} source items to destinations...")
@@ -171,6 +187,7 @@ class LXJobService : Service() {
                     logs.forEach { LXJobManager.addLog(it) }
                     summary = "Moved ${job.items.size} items to destination folders."
                     resultData = logs
+                    ScanSessionStore.markMoveFromSourceDone()
                 }
             }
 
