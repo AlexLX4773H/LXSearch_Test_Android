@@ -7,6 +7,8 @@ import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +18,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -28,6 +32,7 @@ import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -38,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,11 +57,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.lxsearch.core.ColumnFilter
 import com.example.lxsearch.core.ColumnKind
+import com.example.lxsearch.core.LocalMedia
 import com.example.lxsearch.core.TableData
 import com.example.lxsearch.core.TableQuery
 import com.example.lxsearch.theme.OnSurfaceVariant
 import com.example.lxsearch.theme.Primary
 import com.example.lxsearch.theme.Surface
+import com.example.lxsearch.ui.searchview.openLocalPath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -197,9 +205,20 @@ fun ColumnFilterSheet(
 
 /** Full contents of one row as label/value pairs, with selectable text. */
 @Composable
-fun RowDetailsDialog(table: TableData, rowIndex: Int, onDismiss: () -> Unit) {
+fun RowDetailsDialog(
+    table: TableData,
+    rowIndex: Int,
+    onDismiss: () -> Unit,
+    onOpenFolder: (String) -> Unit,
+    onOpenReader: (sourcePath: String, startEntry: String?) -> Unit,
+) {
     val row = table.rows[rowIndex]
     val context = LocalContext.current
+    val locationPath = remember(table, rowIndex) { rowLocation(table, row) }
+    // What the path is on this device; null while checking (it touches the disk).
+    val locationKind by produceState<LocalMedia.Kind?>(null, locationPath) {
+        value = locationPath?.let { withContext(Dispatchers.IO) { LocalMedia.classify(it) } }
+    }
     val haptics = LocalHapticFeedback.current
 
     fun copy(name: String, value: String) {
@@ -221,28 +240,61 @@ fun RowDetailsDialog(table: TableData, rowIndex: Int, onDismiss: () -> Unit) {
             }
         },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                table.columns.forEachIndexed { index, name ->
-                    val value = row.getOrElse(index) { "" }
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(6.dp))
-                            .combinedClickable(
-                                enabled = value.isNotEmpty(),
-                                onClick = {},
-                                onLongClick = { copy(name, value) },
-                            )
-                            .padding(horizontal = 4.dp, vertical = 4.dp),
-                    ) {
-                        Text(name, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Primary)
-                        Text(value.ifEmpty { "—" }, fontSize = 13.sp)
+            Column {
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                    table.columns.forEachIndexed { index, name ->
+                        val value = row.getOrElse(index) { "" }
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .combinedClickable(
+                                    enabled = value.isNotEmpty(),
+                                    onClick = {},
+                                    onLongClick = { copy(name, value) },
+                                )
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                        ) {
+                            Text(name, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Primary)
+                            Text(value.ifEmpty { "—" }, fontSize = 13.sp)
+                        }
+                        Spacer(Modifier.height(4.dp))
                     }
-                    Spacer(Modifier.height(4.dp))
+                }
+                // Outside the scrolling list, so it stays visible just above the buttons.
+                val unavailable = when (locationKind) {
+                    LocalMedia.Kind.SMB -> "SMB path, not available here"
+                    LocalMedia.Kind.MISSING -> "Not found on this device"
+                    else -> null
+                }
+                unavailable?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        confirmButton = {
+            val kind = locationKind
+            if (locationPath != null) {
+                TextButton(
+                    enabled = kind != null && kind != LocalMedia.Kind.SMB && kind != LocalMedia.Kind.MISSING,
+                    onClick = {
+                        if (kind != null && openLocalPath(locationPath, onOpenFolder, onOpenReader, kind)) onDismiss()
+                    },
+                ) {
+                    Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Open location")
+                }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
         containerColor = Surface,
     )
+}
+
+/** The local path a report row points at: its "Folder" column, else the first value that looks like a device path. */
+private fun rowLocation(table: TableData, row: List<String>): String? {
+    val folderColumn = table.columns.indexOf("Folder")
+    if (folderColumn >= 0) return row.getOrNull(folderColumn)?.trim()?.takeIf { it.isNotEmpty() }
+    return row.map { it.trim() }.firstOrNull { it.startsWith("/storage/") || it.startsWith("/sdcard/") }
 }

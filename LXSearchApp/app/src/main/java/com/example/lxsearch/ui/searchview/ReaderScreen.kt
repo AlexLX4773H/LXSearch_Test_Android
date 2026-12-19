@@ -3,6 +3,7 @@ package com.example.lxsearch.ui.searchview
 import android.app.Activity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -42,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.graphicsLayer
@@ -55,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -82,6 +85,9 @@ private const val SIDE_ZONE = 0.35f
 
 /** Double-tap does nothing when filling the screen would zoom less than this (normal-shaped pages). */
 private const val MIN_FILL_ZOOM = 1.05f
+
+/** Duration of the double-tap zoom in/out animation. */
+private const val FILL_ZOOM_MILLIS = 200
 
 /** Duration of a page turn triggered by a tap (swipes use the pager's own fling). */
 private const val TAP_TURN_MILLIS = 180
@@ -215,6 +221,9 @@ private fun ZoomablePage(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var pendingCenterTap by remember { mutableStateOf<Job?>(null) }
+    // Running double-tap zoom animation, and the scale it is heading to (equals scale when idle).
+    var zoomAnim by remember { mutableStateOf<Job?>(null) }
+    var zoomTarget by remember { mutableFloatStateOf(1f) }
     // Always decode at the image's full resolution (never downsampled to the view size), so pages
     // stay crisp both at fit-to-screen and when zoomed in.
     val request = remember(model) {
@@ -232,25 +241,53 @@ private fun ZoomablePage(
 
     fun setZoom(newScale: Float, newOffset: Offset) {
         scale = newScale
+        zoomTarget = newScale
         offset = clampOffset(newOffset, newScale)
         onZoomChanged(newScale)
     }
 
+    // Quick animated zoom from the current scale/offset to the target. Both ends are within the pan
+    // limits, which grow linearly with scale, so the in-between frames are too.
+    fun animateZoomTo(targetScale: Float, targetOffset: Offset) {
+        val startScale = scale
+        val startOffset = offset
+        val endOffset = clampOffset(targetOffset, targetScale)
+        val zoomingIn = targetScale > 1f
+        zoomTarget = targetScale
+        zoomAnim?.cancel()
+        // Disable pager swipes as soon as a zoom-in starts; re-enable only once fully back at fit.
+        if (zoomingIn) onZoomChanged(targetScale)
+        zoomAnim = scope.launch {
+            try {
+                animate(0f, 1f, animationSpec = tween(FILL_ZOOM_MILLIS, easing = FastOutSlowInEasing)) { t, _ ->
+                    scale = lerp(startScale, targetScale, t)
+                    offset = lerp(startOffset, endOffset, t)
+                }
+            } finally {
+                if (!zoomingIn && zoomTarget == targetScale) onZoomChanged(scale)
+            }
+        }
+    }
+
     // Double-tap in the centre: zoom just enough to fill the screen (wide or narrow pages), or back to fit.
+    // Decides from the target, so a double-tap during the animation reverses it.
     fun toggleFillZoom(tap: Offset) {
-        if (scale > 1f) {
-            setZoom(1f, Offset.Zero)
+        if (zoomTarget > 1f) {
+            animateZoomTo(1f, Offset.Zero)
             return
         }
         val fill = fillScale(imageSize.width, imageSize.height, size.width, size.height, MAX_ZOOM)
         if (fill <= MIN_FILL_ZOOM) return // already fills the screen
         val center = Offset(size.width / 2f, size.height / 2f)
-        setZoom(fill, (center - tap) * (fill - 1f))
+        animateZoomTo(fill, (center - tap) * (fill - 1f))
     }
 
-    // Leaving a page resets its zoom, so coming back shows the whole page.
+    // Leaving a page resets its zoom (no animation), so coming back shows the whole page.
     LaunchedEffect(isCurrent) {
-        if (!isCurrent && scale != 1f) setZoom(1f, Offset.Zero)
+        if (!isCurrent) {
+            zoomAnim?.cancel()
+            if (scale != 1f) setZoom(1f, Offset.Zero)
+        }
         if (isCurrent) onZoomChanged(scale)
     }
 
@@ -266,8 +303,14 @@ private fun ZoomablePage(
                         val event = awaitPointerEvent()
                         val fingers = event.changes.count { it.pressed }
                         if (fingers >= 2 || scale > 1f) {
-                            val newScale = (scale * event.calculateZoom()).coerceIn(1f, MAX_ZOOM)
-                            setZoom(newScale, if (newScale == 1f) Offset.Zero else offset + event.calculatePan())
+                            val zoom = event.calculateZoom()
+                            val pan = event.calculatePan()
+                            if (zoom != 1f || pan != Offset.Zero) {
+                                // A pinch or pan takes over from a running double-tap zoom.
+                                zoomAnim?.cancel()
+                                val newScale = (scale * zoom).coerceIn(1f, MAX_ZOOM)
+                                setZoom(newScale, if (newScale == 1f) Offset.Zero else offset + pan)
+                            }
                             event.changes.forEach { if (it.positionChanged()) it.consume() }
                         }
                     } while (event.changes.any { it.pressed })

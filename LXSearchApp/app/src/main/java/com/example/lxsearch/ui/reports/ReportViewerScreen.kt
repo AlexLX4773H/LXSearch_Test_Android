@@ -38,6 +38,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,27 +71,52 @@ private const val WIDTH_SAMPLE_ROWS = 200
 /** A parsed report plus the display width of each column. */
 private data class LoadedTable(val table: TableData, val widths: List<Dp>)
 
+/** Saves the sort/filter state across navigation (e.g. Open location → Back). */
+private val TableQuerySaver = Saver<TableQuery, String>(save = { it.toJson() }, restore = { TableQuery.fromJson(it) })
+
+/**
+ * Keeps the last parsed report in memory, so coming back from Open location doesn't re-parse a
+ * large file. Reloads when the file changes on disk.
+ */
+private object LoadedTableCache {
+    private var key: Pair<String, Long>? = null
+    private var table: LoadedTable? = null
+
+    @Synchronized
+    fun get(file: File): LoadedTable? = table.takeIf { key == file.path to file.lastModified() }
+
+    @Synchronized
+    fun put(file: File, loaded: LoadedTable) {
+        key = file.path to file.lastModified()
+        table = loaded
+    }
+}
+
 /** Read-only, Excel-like view of one output file with per-column sort and filters. */
 @Composable
 fun ReportViewerScreen(
     fileName: String,
     onBack: () -> Unit,
+    onOpenFolder: (String) -> Unit,
+    onOpenReader: (sourcePath: String, startEntry: String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    var loaded by remember(fileName) { mutableStateOf<LoadedTable?>(null) }
+    val file = remember(fileName) { File(MainActivity.getOutputDir(context), fileName) }
+    var loaded by remember(fileName) { mutableStateOf(LoadedTableCache.get(file)) }
     var error by remember(fileName) { mutableStateOf<String?>(null) }
-    var query by remember(fileName) { mutableStateOf(TableQuery()) }
-    var searchInput by remember(fileName) { mutableStateOf("") }
+    var query by rememberSaveable(fileName, stateSaver = TableQuerySaver) { mutableStateOf(TableQuery()) }
+    var searchInput by rememberSaveable(fileName) { mutableStateOf("") }
     var visible by remember(fileName) { mutableStateOf<List<Int>?>(null) }
     var sheetColumn by remember { mutableStateOf<Int?>(null) }
     var detailRow by remember { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(fileName) {
+        if (loaded != null) return@LaunchedEffect
         withContext(Dispatchers.Default) {
             runCatching {
-                val table = ReportParser.parse(File(MainActivity.getOutputDir(context), fileName))
-                LoadedTable(table, columnWidths(table))
+                val table = ReportParser.parse(file)
+                LoadedTable(table, columnWidths(table)).also { LoadedTableCache.put(file, it) }
             }
         }.onSuccess { loaded = it }.onFailure { error = "Could not read $fileName: ${it.message}" }
     }
@@ -190,7 +217,13 @@ fun ReportViewerScreen(
     }
     val row = detailRow
     if (table != null && row != null) {
-        RowDetailsDialog(table = table, rowIndex = row, onDismiss = { detailRow = null })
+        RowDetailsDialog(
+            table = table,
+            rowIndex = row,
+            onDismiss = { detailRow = null },
+            onOpenFolder = onOpenFolder,
+            onOpenReader = onOpenReader,
+        )
     }
 }
 

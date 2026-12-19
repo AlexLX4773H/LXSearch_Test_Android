@@ -317,15 +317,7 @@ private fun ResultCard(
             .fillMaxWidth()
             .alpha(if (openable) 1f else 0.5f)
             .clickable(enabled = openable) {
-                val file = File(result.path)
-                when (result.kind) {
-                    LocalMedia.Kind.FOLDER -> onOpenFolder(result.path)
-                    LocalMedia.Kind.ARCHIVE -> onOpenReader(result.path, null)
-                    LocalMedia.Kind.IMAGE -> onOpenReader(file.parent ?: result.path, file.name)
-                    // Unreadable files: show the folder they live in.
-                    LocalMedia.Kind.OTHER -> file.parent?.let(onOpenFolder)
-                    LocalMedia.Kind.SMB, LocalMedia.Kind.MISSING -> {}
-                }
+                openLocalPath(result.path, onOpenFolder, onOpenReader, result.kind)
             },
         shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(containerColor = SurfaceVariant),

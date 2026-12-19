@@ -1,15 +1,22 @@
 package com.example.lxsearch.core
 
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
 /** Per-column filter in the report viewer, like Excel's column filter. */
+@Serializable
 sealed interface ColumnFilter {
     /** Keep rows whose cell contains [text], case-insensitively. */
+    @Serializable
     data class Contains(val text: String) : ColumnFilter
 
     /** Keep rows whose cell is exactly one of [values]. */
+    @Serializable
     data class Values(val values: Set<String>) : ColumnFilter
 }
 
 /** Sort + filter state of a table. Immutable; [apply] returns the visible row indices in order. */
+@Serializable
 data class TableQuery(
     val sortColumn: Int? = null,
     val ascending: Boolean = true,
@@ -46,7 +53,12 @@ data class TableQuery(
         is ColumnFilter.Values -> cell in filter.values
     }
 
+    /** JSON form, so the viewer can keep the query across navigation (rememberSaveable). */
+    fun toJson(): String = Json.encodeToString(serializer(), this)
+
     companion object {
+        fun fromJson(json: String): TableQuery = Json.decodeFromString(serializer(), json)
+
         /** Distinct values of a column, natural-sorted, or null if there are more than [limit]. */
         fun distinctValues(table: TableData, column: Int, limit: Int = 300): List<String>? {
             val values = LinkedHashSet<String>()

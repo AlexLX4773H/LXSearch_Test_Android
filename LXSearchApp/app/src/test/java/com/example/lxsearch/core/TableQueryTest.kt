@@ -99,4 +99,13 @@ class TableQueryTest {
     fun distinctValuesOfSizeColumnAreInValueOrder() {
         assertEquals(listOf("512.0 B", "15.0 KB", "2.0 MB", ""), TableQuery.distinctValues(stats, 1))
     }
+
+    @Test
+    fun queryRoundTripsThroughJson() {
+        val query = TableQuery(sortColumn = 2, ascending = false, search = "eng")
+            .withFilter(0, ColumnFilter.Contains("al"))
+            .withFilter(2, ColumnFilter.Values(setOf("English", "")))
+        assertEquals(query, TableQuery.fromJson(query.toJson()))
+        assertEquals(TableQuery(), TableQuery.fromJson(TableQuery().toJson()))
+    }
 }

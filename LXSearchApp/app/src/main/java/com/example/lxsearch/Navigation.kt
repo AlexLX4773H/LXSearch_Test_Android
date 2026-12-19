@@ -155,6 +155,8 @@ fun MainNavigation() {
                 ReportViewerScreen(
                     fileName = route.fileName,
                     onBack = { backStack.removeLastOrNull() },
+                    onOpenFolder = { path -> backStack.add(FolderBrowserRoute(path)) },
+                    onOpenReader = { source, start -> backStack.add(ReaderRoute(source, start)) },
                     modifier = screenModifier
                 )
             }
