@@ -48,7 +48,21 @@ object ReportParser {
         }
         if (records.isEmpty()) return TableData(emptyList(), emptyList())
         val header = records.first().map { it.trim() }
-        return rectangular(header, records.drop(1).map { row -> row.map(::prettifyCell) })
+        val listColumns = header.map { it in LIST_CSV_HEADERS_THAT_ARE_LIST }
+        val rows = records.drop(1).map { row ->
+            row.mapIndexed { i, cell -> if (listColumns.getOrElse(i) { false }) listCell(cell) else prettifyCell(cell) }
+        }
+        return rectangular(header, rows)
+    }
+
+    /**
+     * A cell of a known list column, written either Kotlin-style "[a, b]" (the app's own CSVs) or
+     * Python-style "['a', 'b']": shown as "a, b".
+     */
+    fun listCell(cell: String): String {
+        val trimmed = cell.trim()
+        if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) return cell
+        return parsePythonListString(trimmed).joinToString(", ")
     }
 
     /** Comma-separated values with double-quote escaping; quoted fields may contain commas and newlines. */

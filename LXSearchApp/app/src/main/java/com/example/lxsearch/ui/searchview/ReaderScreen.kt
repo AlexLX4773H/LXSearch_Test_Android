@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
@@ -55,6 +56,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import coil.ImageLoader
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Size
 import com.example.lxsearch.core.LocalMedia
 import com.example.lxsearch.theme.Error
 import com.example.lxsearch.theme.Primary
@@ -172,6 +176,16 @@ private fun ZoomablePage(
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var size by remember { mutableStateOf(IntSize.Zero) }
+    val context = LocalContext.current
+    // Always decode at the image's full resolution (never downsampled to the view size), so pages
+    // stay crisp both at fit-to-screen and when zoomed in.
+    val request = remember(model) {
+        ImageRequest.Builder(context)
+            .data(model)
+            .size(Size.ORIGINAL)
+            .precision(Precision.EXACT)
+            .build()
+    }
 
     fun clampOffset(raw: Offset, s: Float): Offset {
         val maxX = size.width * (s - 1f) / 2f
@@ -233,10 +247,12 @@ private fun ZoomablePage(
         contentAlignment = Alignment.Center,
     ) {
         AsyncImage(
-            model = model,
+            model = request,
             imageLoader = imageLoader,
             contentDescription = description,
             contentScale = ContentScale.Fit,
+            // High-quality filtering keeps large pages sharp when scaled down to fit the screen.
+            filterQuality = FilterQuality.High,
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {

@@ -24,6 +24,18 @@ class ReportParserTest {
     }
 
     @Test
+    fun kotlinStyleListCellsInListColumnsAreUnwrapped() {
+        // CreateFileListV1 writes lists with List.toString(): "[a, b]" without quotes.
+        val d = LIST_CSV_DELIMITER
+        val csv = "Name${d}Curly List${d}Tag List\n[5 a.m.]${d}[doujins.com]${d}[tag one, tag two]\n"
+
+        val table = ReportParser.parseCsv(csv)
+
+        // "Name" is not a list column, so its bracketed text is kept as-is.
+        assertEquals(listOf("[5 a.m.]", "doujins.com", "tag one, tag two"), table.rows.single())
+    }
+
+    @Test
     fun shortRowsArePaddedAndExtraCellsGetColumnNames() {
         val d = LIST_CSV_DELIMITER
         val table = ReportParser.parseCsv("A${d}B\n1\n1${d}2${d}3\n")
