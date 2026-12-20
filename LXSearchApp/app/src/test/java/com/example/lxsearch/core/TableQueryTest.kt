@@ -105,7 +105,46 @@ class TableQueryTest {
         val query = TableQuery(sortColumn = 2, ascending = false, search = "eng")
             .withFilter(0, ColumnFilter.Contains("al"))
             .withFilter(2, ColumnFilter.Values(setOf("English", "")))
+            .withFilter(1, ColumnFilter.Range("3.12 KB", ""))
         assertEquals(query, TableQuery.fromJson(query.toJson()))
         assertEquals(TableQuery(), TableQuery.fromJson(TableQuery().toJson()))
+    }
+
+    @Test
+    fun numberRangeKeepsBothEnds() {
+        val q = TableQuery().withFilter(1, ColumnFilter.Range("2", "10"))
+        assertEquals(listOf(0, 1, 3), q.apply(table))
+    }
+
+    @Test
+    fun sizeRangeComparesBytesAndDropsBlankCells() {
+        assertEquals(listOf(0), TableQuery().withFilter(1, ColumnFilter.Range("1 KB", "1 MB")).apply(stats))
+        assertEquals(listOf(0, 3), TableQuery().withFilter(1, ColumnFilter.Range("", "15 KB")).apply(stats))
+    }
+
+    @Test
+    fun openEndedRangeKeepsEverythingPastItsEnd() {
+        assertEquals(listOf(0, 2), TableQuery().withFilter(1, ColumnFilter.Range("10", "")).apply(table))
+    }
+
+    @Test
+    fun rangeWithUnitsWorksOnARawByteColumn() {
+        val bytes = TableData(
+            columns = listOf("Name", "Total Bytes"),
+            rows = listOf(listOf("a", "2048"), listOf("b", "5000000"), listOf("c", "100")),
+        )
+        assertEquals(listOf(0), TableQuery().withFilter(1, ColumnFilter.Range("1 KB", "1 MB")).apply(bytes))
+    }
+
+    @Test
+    fun rangeCombinesWithSearchAndSort() {
+        val q = TableQuery(sortColumn = 1, ascending = false, search = "english")
+            .withFilter(1, ColumnFilter.Range("9", ""))
+        assertEquals(listOf(2, 0), q.apply(table))
+    }
+
+    @Test
+    fun anUnreadableRangeIsIgnored() {
+        assertEquals(listOf(0, 1, 2, 3), TableQuery().withFilter(1, ColumnFilter.Range("abc", "")).apply(table))
     }
 }

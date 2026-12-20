@@ -36,6 +36,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -58,8 +61,11 @@ import androidx.compose.ui.unit.sp
 import com.example.lxsearch.core.ColumnFilter
 import com.example.lxsearch.core.ColumnKind
 import com.example.lxsearch.core.LocalMedia
+import com.example.lxsearch.core.NumberRange
 import com.example.lxsearch.core.TableData
 import com.example.lxsearch.core.TableQuery
+import com.example.lxsearch.core.describeRange
+import com.example.lxsearch.core.parseRange
 import com.example.lxsearch.theme.OnSurfaceVariant
 import com.example.lxsearch.theme.Primary
 import com.example.lxsearch.theme.Surface
@@ -68,8 +74,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Excel-style column menu: sort, and either a value checklist (when the column has few distinct
- * values) or a "contains" text filter.
+ * Excel-style column menu: sort, and a filter. Number and size columns filter by a From/To range,
+ * with a switch to a value checklist when the column has few distinct values; text columns get the
+ * checklist or, with too many values, a "contains" text filter.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,12 +89,18 @@ fun ColumnFilterSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val existing = query.filters[column]
+    val kind = table.columnKinds.getOrElse(column) { ColumnKind.TEXT }
+    val isNumeric = kind != ColumnKind.TEXT
 
     // null until computed; empty list means "too many distinct values for a checklist".
     var distinct by remember(column) { mutableStateOf<List<String>?>(null) }
     var checked by remember(column) { mutableStateOf<Set<String>>(emptySet()) }
     var valueSearch by remember(column) { mutableStateOf("") }
     var containsText by remember(column) { mutableStateOf((existing as? ColumnFilter.Contains)?.text ?: "") }
+    var rangeFrom by remember(column) { mutableStateOf((existing as? ColumnFilter.Range)?.from ?: "") }
+    var rangeTo by remember(column) { mutableStateOf((existing as? ColumnFilter.Range)?.to ?: "") }
+    var useRange by remember(column) { mutableStateOf(existing !is ColumnFilter.Values) }
+    val range = remember(rangeFrom, rangeTo) { parseRange(rangeFrom, rangeTo) }
 
     LaunchedEffect(column) {
         val values = withContext(Dispatchers.Default) { TableQuery.distinctValues(table, column) } ?: emptyList()
@@ -101,6 +114,10 @@ fun ColumnFilterSheet(
         )
     }
 
+    val values = distinct
+    // Number and size columns show the range unless switched to a checklist they actually have.
+    val showRange = isNumeric && values != null && (useRange || values.isEmpty())
+
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = Surface) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
             Text(table.columns[column], style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -109,7 +126,7 @@ fun ColumnFilterSheet(
             Text("Sort", style = MaterialTheme.typography.labelMedium, color = OnSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val sortedHere = query.sortColumn == column
-                val (ascLabel, descLabel) = when (table.columnKinds.getOrElse(column) { ColumnKind.TEXT }) {
+                val (ascLabel, descLabel) = when (kind) {
                     ColumnKind.TEXT -> "A → Z" to "Z → A"
                     ColumnKind.NUMBER -> "1 → 9" to "9 → 1"
                     ColumnKind.SIZE -> "Smallest first" to "Largest first"
@@ -124,50 +141,43 @@ fun ColumnFilterSheet(
             Text("Filter", style = MaterialTheme.typography.labelMedium, color = OnSurfaceVariant)
             Spacer(Modifier.height(4.dp))
 
-            val values = distinct
+            if (isNumeric && !values.isNullOrEmpty()) {
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    SegmentedButton(
+                        selected = useRange,
+                        onClick = { useRange = true },
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                        icon = {},
+                    ) { Text("Range") }
+                    SegmentedButton(
+                        selected = !useRange,
+                        onClick = { useRange = false },
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                        icon = {},
+                    ) { Text("Values") }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+
             when {
                 values == null -> Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = Primary)
                 }
-                values.isNotEmpty() -> {
-                    OutlinedTextField(
-                        value = valueSearch,
-                        onValueChange = { valueSearch = it },
-                        placeholder = { Text("Search values") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    val shownValues = values.filter { it.contains(valueSearch, ignoreCase = true) }
-                    Row {
-                        TextButton(onClick = { checked = checked + shownValues }) { Text("Select all") }
-                        TextButton(onClick = { checked = checked - shownValues.toSet() }) { Text("Clear") }
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            "${checked.size} of ${values.size}",
-                            fontSize = 12.sp,
-                            color = OnSurfaceVariant,
-                            modifier = Modifier.align(Alignment.CenterVertically),
-                        )
-                    }
-                    LazyColumn(Modifier.heightIn(max = 280.dp)) {
-                        items(shownValues) { value ->
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clickable { checked = if (value in checked) checked - value else checked + value },
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Checkbox(
-                                    checked = value in checked,
-                                    onCheckedChange = { checked = if (it) checked + value else checked - value },
-                                    colors = CheckboxDefaults.colors(checkedColor = Primary),
-                                )
-                                Text(value.ifEmpty { "(blank)" }, fontSize = 13.sp, maxLines = 2)
-                            }
-                        }
-                    }
-                }
+                showRange -> RangeFields(
+                    kind = kind,
+                    from = rangeFrom,
+                    to = rangeTo,
+                    range = range,
+                    onFromChange = { rangeFrom = it },
+                    onToChange = { rangeTo = it },
+                )
+                values.isNotEmpty() -> ValueChecklist(
+                    values = values,
+                    checked = checked,
+                    onCheckedChange = { checked = it },
+                    search = valueSearch,
+                    onSearchChange = { valueSearch = it },
+                )
                 else -> OutlinedTextField(
                     value = containsText,
                     onValueChange = { containsText = it },
@@ -186,10 +196,12 @@ fun ColumnFilterSheet(
                 }) { Text("Clear filter") }
                 Spacer(Modifier.padding(4.dp))
                 Button(
-                    enabled = values != null,
+                    enabled = values != null && !(showRange && range == null),
                     onClick = {
                         val filter = when {
                             values == null -> existing
+                            showRange -> if (rangeFrom.isBlank() && rangeTo.isBlank()) null
+                                else ColumnFilter.Range(rangeFrom.trim(), rangeTo.trim())
                             values.isNotEmpty() -> if (checked.size == values.size) null else ColumnFilter.Values(checked)
                             containsText.isBlank() -> null
                             else -> ColumnFilter.Contains(containsText)
@@ -198,6 +210,95 @@ fun ColumnFilterSheet(
                         onDismiss()
                     },
                 ) { Text("Apply") }
+            }
+        }
+    }
+}
+
+/** From and To boxes for a number or size column, with a line saying how the range was read. */
+@Composable
+private fun RangeFields(
+    kind: ColumnKind,
+    from: String,
+    to: String,
+    range: NumberRange?,
+    onFromChange: (String) -> Unit,
+    onToChange: (String) -> Unit,
+) {
+    val example = if (kind == ColumnKind.SIZE) "e.g. 3.12 KB" else "e.g. 2"
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = from,
+            onValueChange = onFromChange,
+            label = { Text("From") },
+            placeholder = { Text(example) },
+            singleLine = true,
+            isError = from.isNotBlank() && parseRange(from, "") == null,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.weight(1f),
+        )
+        OutlinedTextField(
+            value = to,
+            onValueChange = onToChange,
+            label = { Text("To") },
+            placeholder = { Text(example) },
+            singleLine = true,
+            isError = to.isNotBlank() && parseRange("", to) == null,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.weight(1f),
+        )
+    }
+    Spacer(Modifier.height(4.dp))
+    Text(
+        if (range == null) "Use a number or a size like 35 MB" else describeRange(range, kind),
+        fontSize = 12.sp,
+        color = if (range == null) MaterialTheme.colorScheme.error else OnSurfaceVariant,
+    )
+}
+
+/** Checklist of a column's distinct values, with a search box and Select all / Clear. */
+@Composable
+private fun ValueChecklist(
+    values: List<String>,
+    checked: Set<String>,
+    onCheckedChange: (Set<String>) -> Unit,
+    search: String,
+    onSearchChange: (String) -> Unit,
+) {
+    OutlinedTextField(
+        value = search,
+        onValueChange = onSearchChange,
+        placeholder = { Text("Search values") },
+        singleLine = true,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    val shownValues = values.filter { it.contains(search, ignoreCase = true) }
+    Row {
+        TextButton(onClick = { onCheckedChange(checked + shownValues) }) { Text("Select all") }
+        TextButton(onClick = { onCheckedChange(checked - shownValues.toSet()) }) { Text("Clear") }
+        Spacer(Modifier.weight(1f))
+        Text(
+            "${checked.size} of ${values.size}",
+            fontSize = 12.sp,
+            color = OnSurfaceVariant,
+            modifier = Modifier.align(Alignment.CenterVertically),
+        )
+    }
+    LazyColumn(Modifier.heightIn(max = 280.dp)) {
+        items(shownValues) { value ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { onCheckedChange(if (value in checked) checked - value else checked + value) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(
+                    checked = value in checked,
+                    onCheckedChange = { onCheckedChange(if (it) checked + value else checked - value) },
+                    colors = CheckboxDefaults.colors(checkedColor = Primary),
+                )
+                Text(value.ifEmpty { "(blank)" }, fontSize = 13.sp, maxLines = 2)
             }
         }
     }

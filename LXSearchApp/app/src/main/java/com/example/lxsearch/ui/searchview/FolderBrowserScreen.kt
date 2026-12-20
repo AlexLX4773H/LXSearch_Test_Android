@@ -3,6 +3,7 @@ package com.example.lxsearch.ui.searchview
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +17,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -25,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DriveFolderUpload
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.SelectAll
@@ -48,6 +53,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -87,12 +93,18 @@ private data class BrowserEntry(val file: File, val isDirectory: Boolean, val ch
 
 private enum class DeleteStep { NONE, CONFIRM, CONFIRM_FOLDERS }
 
-/** Lists a local folder; opens subfolders, images and archives; multi-select moves items to Trash. */
+/**
+ * Lists a local folder, with its path as tappable breadcrumbs; opens subfolders, images and
+ * archives; goes up to the parent folder; multi-select moves items to Trash.
+ *
+ * @param onGoUp Goes to the parent folder or any folder above it (up button and breadcrumbs).
+ */
 @Composable
 fun FolderBrowserScreen(
     path: String,
     onBack: () -> Unit,
     onOpenFolder: (String) -> Unit,
+    onGoUp: (String) -> Unit,
     onOpenReader: (sourcePath: String, startEntry: String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -107,6 +119,11 @@ fun FolderBrowserScreen(
     var selected by remember(path) { mutableStateOf(setOf<String>()) }
     var deleteStep by remember { mutableStateOf(DeleteStep.NONE) }
     var working by remember { mutableStateOf(false) }
+    // This folder and those above it, top first; empty until read. No crumb above hides the up button.
+    val crumbs by produceState(emptyList<LocalMedia.Crumb>(), path) {
+        value = withContext(Dispatchers.IO) { LocalMedia.breadcrumbs(path) }
+    }
+    val parent = crumbs.getOrNull(crumbs.lastIndex - 1)?.path
 
     LaunchedEffect(path, refreshKey) {
         entries = withContext(Dispatchers.IO) {
@@ -189,9 +206,16 @@ fun FolderBrowserScreen(
                             Text("${it.size} items · long-press to select", style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
                         }
                     }
+                    parent?.let { up ->
+                        IconButton(onClick = { onGoUp(up) }) {
+                            Icon(Icons.Default.DriveFolderUpload, "Parent folder", tint = Primary)
+                        }
+                    }
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            // Stays visible while selecting, but can't be tapped then, so a selection isn't lost by accident.
+            PathCrumbs(crumbs = crumbs, enabled = !selectionMode, onOpen = onGoUp)
+            Spacer(Modifier.height(4.dp))
 
             val list = entries
             when {
@@ -266,6 +290,46 @@ fun FolderBrowserScreen(
             dismissButton = { TextButton(onClick = { deleteStep = DeleteStep.NONE }) { Text("Cancel") } },
             containerColor = Surface,
         )
+    }
+}
+
+/** The current path as breadcrumbs, kept scrolled to the current folder; folders above it can be tapped. */
+@Composable
+private fun PathCrumbs(crumbs: List<LocalMedia.Crumb>, enabled: Boolean, onOpen: (String) -> Unit) {
+    if (crumbs.isEmpty()) return
+    val listState = rememberLazyListState()
+    LaunchedEffect(crumbs) { listState.scrollToItem(crumbs.lastIndex) }
+    LazyRow(
+        state = listState,
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+    ) {
+        itemsIndexed(crumbs, key = { _, crumb -> crumb.path }) { index, crumb ->
+            val isCurrent = index == crumbs.lastIndex
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(enabled = enabled && !isCurrent) { onOpen(crumb.path) }
+                        .heightIn(min = 36.dp)
+                        .padding(horizontal = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        crumb.label,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                        color = when {
+                            isCurrent -> MaterialTheme.colorScheme.onSurface
+                            enabled -> Primary
+                            else -> OnSurfaceVariant
+                        },
+                        maxLines = 1,
+                    )
+                }
+                if (!isCurrent) Text("›", style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+            }
+        }
     }
 }
 

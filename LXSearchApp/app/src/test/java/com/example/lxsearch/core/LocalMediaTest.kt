@@ -2,6 +2,7 @@ package com.example.lxsearch.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -132,5 +133,58 @@ class LocalMediaTest {
         val series = temp.newFolder("series")
         touch(series, "Vol. 1/001.jpg")
         assertTrue(LocalMedia.probeImages(series).hasImages)
+    }
+
+    @Test
+    fun parentFolderIsOneLevelUp() {
+        val chapter = temp.newFolder("series", "chapter 1")
+        assertEquals(File(temp.root, "series").absolutePath, LocalMedia.parentFolder(chapter.absolutePath))
+    }
+
+    @Test
+    fun parentFolderOfAFilesystemRootIsNull() {
+        val root = generateSequence(temp.root.absoluteFile) { it.parentFile }.last()
+        assertNull(LocalMedia.parentFolder(root.path))
+    }
+
+    @Test
+    fun readerFolderOfAnArchiveIsTheFolderItIsIn() {
+        val dir = File(temp.root, "x")
+        assertEquals(dir.path, LocalMedia.readerFolder(File(dir, "g.zip").path))
+        assertEquals(dir.path, LocalMedia.readerFolder(File(dir, "g.CBZ").path))
+    }
+
+    @Test
+    fun readerFolderOfAnImageFolderIsItself() {
+        val gallery = File(temp.root, "x/gallery").path
+        assertEquals(gallery, LocalMedia.readerFolder(gallery))
+    }
+
+    @Test
+    fun breadcrumbsEndWithTheFolderAndItsParents() {
+        val chapter = temp.newFolder("series", "chapter 1")
+        val crumbs = LocalMedia.breadcrumbs(chapter.absolutePath)
+        val series = File(temp.root, "series")
+        assertEquals(
+            listOf(LocalMedia.Crumb("series", series.absolutePath), LocalMedia.Crumb("chapter 1", chapter.absolutePath)),
+            crumbs.takeLast(2),
+        )
+    }
+
+    @Test
+    fun eachBreadcrumbIsTheParentOfTheNext() {
+        val chapter = temp.newFolder("series", "chapter 1")
+        val crumbs = LocalMedia.breadcrumbs(chapter.absolutePath)
+        crumbs.zipWithNext().forEach { (upper, lower) ->
+            assertEquals(upper.path, LocalMedia.parentFolder(lower.path))
+        }
+    }
+
+    @Test
+    fun theTopBreadcrumbShowsItsFullPathAndHasNothingAbove() {
+        val chapter = temp.newFolder("series", "chapter 1")
+        val top = LocalMedia.breadcrumbs(chapter.absolutePath).first()
+        assertEquals(top.path, top.label)
+        assertNull(LocalMedia.parentFolder(top.path))
     }
 }

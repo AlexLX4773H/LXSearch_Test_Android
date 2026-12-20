@@ -25,6 +25,7 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.DriveFolderUpload
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -105,6 +106,7 @@ fun ReaderScreen(
     sourcePath: String,
     startEntry: String?,
     onBack: () -> Unit,
+    onOpenFolder: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var pages by remember(sourcePath) { mutableStateOf<List<LocalMedia.Page>?>(null) }
@@ -132,6 +134,7 @@ fun ReaderScreen(
                     pages = loaded,
                     startIndex = startIndex,
                     onBack = onBack,
+                    onOpenFolder = { onOpenFolder(LocalMedia.readerFolder(sourcePath)) },
                 )
             }
         }
@@ -144,6 +147,7 @@ private fun ReaderPager(
     pages: List<LocalMedia.Page>,
     startIndex: Int,
     onBack: () -> Unit,
+    onOpenFolder: () -> Unit,
 ) {
     val pagerState = rememberPagerState(initialPage = startIndex) { pages.size }
     val scope = rememberCoroutineScope()
@@ -199,6 +203,7 @@ private fun ReaderPager(
         pageName = pages.getOrNull(pagerState.currentPage)?.name.orEmpty(),
         pagerState = pagerState,
         onBack = onBack,
+        onOpenFolder = onOpenFolder,
     )
 }
 
@@ -371,6 +376,7 @@ private fun ReaderOverlay(
     pageName: String,
     pagerState: PagerState,
     onBack: () -> Unit,
+    onOpenFolder: () -> Unit,
 ) {
     AnimatedVisibility(visible = visible, enter = fadeIn(), exit = fadeOut()) {
         Box(Modifier.fillMaxSize()) {
@@ -400,6 +406,9 @@ private fun ReaderOverlay(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+                IconButton(onClick = onOpenFolder) {
+                    Icon(Icons.Filled.DriveFolderUpload, "Open folder", tint = Primary)
                 }
                 Text(
                     "${pagerState.currentPage + 1} / ${pagerState.pageCount}",

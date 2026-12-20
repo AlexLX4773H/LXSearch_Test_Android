@@ -125,6 +125,7 @@ fun MainNavigation() {
                     path = route.path,
                     onBack = { backStack.removeLastOrNull() },
                     onOpenFolder = { path -> backStack.add(FolderBrowserRoute(path)) },
+                    onGoUp = { path -> backStack.goToFolder(path) },
                     onOpenReader = { source, start -> backStack.add(ReaderRoute(source, start)) },
                     modifier = screenModifier
                 )
@@ -135,6 +136,7 @@ fun MainNavigation() {
                     sourcePath = route.sourcePath,
                     startEntry = route.startEntry,
                     onBack = { backStack.removeLastOrNull() },
+                    onOpenFolder = { path -> backStack.goToFolder(path) },
                     modifier = Modifier.fillMaxSize()
                 )
             }

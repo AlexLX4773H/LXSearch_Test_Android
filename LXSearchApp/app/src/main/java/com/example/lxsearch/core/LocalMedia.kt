@@ -37,6 +37,31 @@ object LocalMedia {
 
     fun isReadableArchive(name: String): Boolean = extensionOf(name) in READABLE_ARCHIVE_EXTENSIONS
 
+    /** The folder one level above [path], or null at the top of what can be listed. Touches the disk. */
+    fun parentFolder(path: String): String? =
+        File(path).absoluteFile.parentFile?.takeIf { it.list() != null }?.absolutePath
+
+    /** One folder in a path shown as breadcrumbs. */
+    data class Crumb(val label: String, val path: String)
+
+    /**
+     * [path] and the folders above it, top first, up to the highest one [parentFolder] can reach
+     * (where the browser's up button stops). The top crumb is labelled with its full path, the
+     * others with their folder name. Touches the disk.
+     */
+    fun breadcrumbs(path: String): List<Crumb> {
+        val folders = generateSequence(File(path).absolutePath) { parentFolder(it) }.toList().asReversed()
+        return folders.mapIndexed { index, folder ->
+            Crumb(if (index == 0) folder else File(folder).name, folder)
+        }
+    }
+
+    /** The folder holding the reader's pages: an archive's folder, or the image folder itself. */
+    fun readerFolder(sourcePath: String): String {
+        val source = File(sourcePath)
+        return if (isReadableArchive(source.name)) source.parent ?: sourcePath else sourcePath
+    }
+
     fun isSmbPath(path: String): Boolean = path.startsWith("\\\\") || path.startsWith("//")
 
     fun classify(path: String): Kind {
