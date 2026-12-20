@@ -41,16 +41,22 @@ class CreateFileListV3Test {
         lib = tempFolder.newFolder("lib")
     }
 
-    /** Stands in for OCR: records each page it is asked to read and answers [words] for it. */
-    private class FakeCounter(
+    /**
+     * Stands in for OCR and the color check: records each page it is asked to read (and whether
+     * words were wanted) and answers [words] / [color] for it.
+     */
+    private class FakeAnalyzer(
         private val onPage: (pagesReadSoFar: Int) -> Unit = {},
+        private val color: (pageKey: String) -> Boolean = { false },
         private val words: (pageKey: String) -> Int = { 12 },
-    ) : PageWordCounter {
+    ) : PageAnalyzer {
         val pagesRead: MutableList<String> = Collections.synchronizedList(mutableListOf())
-        override fun countWords(page: LocalMedia.Page): Int {
+        val wordRequests: MutableList<Boolean> = Collections.synchronizedList(mutableListOf())
+        override fun analyze(page: LocalMedia.Page, countWords: Boolean): PageAnalysis {
             pagesRead.add(page.key)
+            wordRequests.add(countWords)
             onPage(pagesRead.size)
-            return words(page.key)
+            return PageAnalysis(words = if (countWords) words(page.key) else null, isColor = color(page.key))
         }
     }
 
@@ -76,14 +82,14 @@ class CreateFileListV3Test {
 
     private fun runV3(
         roots: List<File>,
-        counter: PageWordCounter = FakeCounter(),
+        analyzer: PageAnalyzer = FakeAnalyzer(),
         isCancelled: () -> Boolean = { false },
         checkpointEvery: Int = 25,
     ) = CreateFileListV3.run(
         outputDir = outputDir,
         inputDir = inputDir,
         roots = roots.map { it.absolutePath },
-        wordCounter = counter,
+        analyzer = analyzer,
         isCancelled = isCancelled,
         workers = 1,
         checkpointEvery = checkpointEvery,
@@ -190,14 +196,16 @@ class CreateFileListV3Test {
         runV3(listOf(lib))
 
         val header = csv.readLines(Charsets.UTF_8).first().split(LIST_CSV_DELIMITER)
-        val extras = listOf("Avg Words Per Page", "Est Total Words", "Pages Sampled", "Leaf Name", "Type", "Total Bytes", "Modified")
+        val extras = listOf(
+            "Avg Words Per Page", "Est Total Words", "Pages Sampled", "Is Color", "Leaf Name", "Type", "Total Bytes", "Modified",
+        )
         assertEquals(V2_LIST_CSV_HEADERS + extras, header)
     }
 
     @Test
     fun folderRowsCarrySizesPageCountsAndWordStats() {
         val alpha = gallery(lib, "Alpha", 10, 20)
-        val counter = FakeCounter(words = { key -> if (key.endsWith("001.jpg")) 7 else 8 })
+        val counter = FakeAnalyzer(words = { key -> if (key.endsWith("001.jpg")) 7 else 8 })
 
         runV3(listOf(lib), counter)
 
@@ -220,7 +228,7 @@ class CreateFileListV3Test {
             lib, "Book.cbz",
             linkedMapOf("001.jpg" to 10, "002.png" to 10, "extra/003.jpg" to 10, "ComicInfo.xml" to 3, "readme.txt" to 2),
         )
-        val counter = FakeCounter()
+        val counter = FakeAnalyzer()
 
         runV3(listOf(lib), counter)
 
@@ -229,8 +237,8 @@ class CreateFileListV3Test {
         assertEquals("true", row["Has Folders"])
         assertEquals("3", row["Count Files"])
         assertEquals(archive.length().toString(), row["Total Bytes"])
-        // 3 pages: the cover is skipped, the other two are read from inside the zip.
-        assertEquals(listOf("002.png", "extra/003.jpg"), counter.pagesRead)
+        // 3 pages: the first and last are skipped, the middle one is read from inside the zip.
+        assertEquals(listOf("002.png"), counter.pagesRead)
     }
 
     @Test
@@ -242,6 +250,47 @@ class CreateFileListV3Test {
         assertEquals("Bad Name", rows().values.single()["Name"])
     }
 
+    // ---------------------------------------------------------------- color
+
+    @Test
+    fun marksAGalleryColorWhenAtLeastHalfItsSampledPagesAre() {
+        // 7 pages: pages 2..6 are sampled. 3 of them colored in one gallery, 2 in the other.
+        val color = gallery(lib, "Color", 10, 11, 12, 13, 14, 15, 16)
+        val mono = gallery(lib, "Mono", 20, 21, 22, 23, 24, 25, 26)
+        val colored = setOf(
+            File(color, "002.jpg").path, File(color, "003.jpg").path, File(color, "004.jpg").path,
+            File(mono, "002.jpg").path, File(mono, "003.jpg").path,
+        )
+
+        runV3(listOf(lib), FakeAnalyzer(color = { it in colored }))
+
+        assertEquals("true", rows().getValue(color.absolutePath)["Is Color"])
+        assertEquals("false", rows().getValue(mono.absolutePath)["Is Color"])
+    }
+
+    @Test
+    fun fillsInColorForRowsCountedBeforeTheColumnExistedWithoutRecountingWords() {
+        val alpha = gallery(lib, "Alpha", 10, 20)
+        runV3(listOf(lib), FakeAnalyzer(words = { 6 }))
+        // Rewrite the file the way an earlier V3 wrote it: no "Is Color" column.
+        val lines = csv.readLines(Charsets.UTF_8)
+        val colorColumn = lines.first().split(LIST_CSV_DELIMITER).indexOf("Is Color")
+        csv.writeText(lines.joinToString("\n", postfix = "\n") { line ->
+            line.split(LIST_CSV_DELIMITER).filterIndexed { i, _ -> i != colorColumn }.joinToString(LIST_CSV_DELIMITER.toString())
+        }, Charsets.UTF_8)
+        val analyzer = FakeAnalyzer(color = { true }, words = { 99 })
+
+        val result = runV3(listOf(lib), analyzer)
+
+        val row = rows().getValue(alpha.absolutePath)
+        assertEquals("true", row["Is Color"])
+        assertEquals("6.0", row["Avg Words Per Page"])
+        assertTrue(analyzer.wordRequests.isNotEmpty())
+        assertTrue("no OCR for rows that already have words", analyzer.wordRequests.none { it })
+        assertEquals(1, result.colorChecked)
+        assertEquals(0, result.wordsCounted)
+    }
+
     // ---------------------------------------------------------------- delta
 
     @Test
@@ -250,7 +299,7 @@ class CreateFileListV3Test {
         zip(lib, "Beta.cbz", mapOf("001.jpg" to 5))
         runV3(listOf(lib))
         val firstText = csv.readText(Charsets.UTF_8)
-        val counter = FakeCounter()
+        val counter = FakeAnalyzer()
 
         val result = runV3(listOf(lib), counter)
 
@@ -269,7 +318,7 @@ class CreateFileListV3Test {
         val d = gallery(lib, "D", 15)
         assertTrue(b.deleteRecursively())
         File(c, "002.jpg").writeBytes(ByteArray(10))
-        val counter = FakeCounter()
+        val counter = FakeAnalyzer()
 
         val result = runV3(listOf(lib), counter)
 
@@ -282,6 +331,8 @@ class CreateFileListV3Test {
         assertEquals("2", rows().getValue(c.absolutePath)["Count Files"])
         assertEquals(2, result.wordsCounted)
         assertEquals(0, result.wordsPending)
+        assertEquals(2, result.colorChecked)
+        assertEquals(0, result.colorPending)
         assertTrue("A is unchanged and must not be read again", counter.pagesRead.none { it.startsWith(a.absolutePath) })
     }
 
@@ -303,15 +354,16 @@ class CreateFileListV3Test {
         val rootA = tempFolder.newFolder("rootA")
         val rootB = tempFolder.newFolder("rootB")
         val original = gallery(rootA, "Moved Title", 10, 20, 30)
-        runV3(listOf(rootA, rootB), FakeCounter(words = { 9 }))
+        runV3(listOf(rootA, rootB), FakeAnalyzer(color = { true }, words = { 9 }))
         val moved = File(rootB, "Moved Title")
         assertTrue(original.renameTo(moved))
-        val counter = FakeCounter(words = { 1 })
+        val counter = FakeAnalyzer(words = { 1 })
 
         val result = runV3(listOf(rootA, rootB), counter)
 
         assertTrue(counter.pagesRead.isEmpty())
         assertEquals("9.0", rows().getValue(moved.absolutePath)["Avg Words Per Page"])
+        assertEquals("true", rows().getValue(moved.absolutePath)["Is Color"])
         assertEquals(1, result.added)
         assertEquals(1, result.removed)
     }
@@ -361,11 +413,11 @@ class CreateFileListV3Test {
         val a = gallery(lib, "A", 10)
         gallery(lib, "B", 11)
         var aWasSavedBeforeB = false
-        val counter = PageWordCounter { page ->
+        val counter = PageAnalyzer { page, _ ->
             if (page.key.contains("${File.separator}B${File.separator}")) {
                 aWasSavedBeforeB = rows()[a.absolutePath]?.get("Avg Words Per Page") == "5.0"
             }
-            5
+            PageAnalysis(words = 5, isColor = false)
         }
 
         runV3(listOf(lib), counter, checkpointEvery = 1)
@@ -377,9 +429,9 @@ class CreateFileListV3Test {
     fun aCrashWhileCountingStillSavesFinishedCounts() {
         val a = gallery(lib, "A", 10)
         gallery(lib, "B", 11)
-        val counter = PageWordCounter { page ->
+        val counter = PageAnalyzer { page, _ ->
             if (page.key.contains("${File.separator}B${File.separator}")) throw OutOfMemoryError("page too big")
-            4
+            PageAnalysis(words = 4, isColor = false)
         }
 
         assertThrows(Throwable::class.java) { runV3(listOf(lib), counter) }
@@ -394,7 +446,7 @@ class CreateFileListV3Test {
         val c = gallery(lib, "C", 13)
         val cancelled = AtomicBoolean(false)
         // A has 2 pages; cancel as soon as both are read.
-        val first = FakeCounter(onPage = { read -> if (read == 2) cancelled.set(true) })
+        val first = FakeAnalyzer(onPage = { read -> if (read == 2) cancelled.set(true) })
 
         assertThrows(CancellationException::class.java) {
             runV3(listOf(lib), first, isCancelled = { cancelled.get() })
@@ -402,7 +454,7 @@ class CreateFileListV3Test {
 
         assertEquals("12.0", rows().getValue(a.absolutePath)["Avg Words Per Page"])
         assertEquals("", rows().getValue(b.absolutePath)["Avg Words Per Page"])
-        val second = FakeCounter()
+        val second = FakeAnalyzer()
         runV3(listOf(lib), second)
         assertEquals(listOf(File(b, "001.jpg").path, File(c, "001.jpg").path), second.pagesRead)
     }

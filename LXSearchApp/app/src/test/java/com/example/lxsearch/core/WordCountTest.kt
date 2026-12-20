@@ -20,21 +20,23 @@ class WordCountTest {
     }
 
     @Test
-    fun skipsTheCoverButKeepsTheLastPageBelowSixPages() {
-        assertEquals(listOf(1, 2), WordCount.sampleIndexes(3))
-        assertEquals(listOf(1, 2, 3, 4), WordCount.sampleIndexes(5))
-    }
-
-    @Test
-    fun skipsTheCoverAndTheLastPageFromSixPages() {
-        assertEquals(listOf(1, 2, 3, 4), WordCount.sampleIndexes(6))
+    fun skipsTheFirstAndLastPageOfSmallGalleries() {
+        assertEquals(listOf(1), WordCount.sampleIndexes(3))
+        assertEquals(listOf(1, 2, 3), WordCount.sampleIndexes(5))
         assertEquals(listOf(1, 2, 3, 4, 5), WordCount.sampleIndexes(7))
     }
 
     @Test
-    fun spreadsFiveSamplesEvenlyAcrossLongGalleries() {
+    fun spreadsFiveSamplesEvenlyOverTheMiddlePages() {
         assertEquals(listOf(1, 2, 4, 5, 6), WordCount.sampleIndexes(8))
-        assertEquals(listOf(1, 10, 20, 29, 38), WordCount.sampleIndexes(40))
+    }
+
+    @Test
+    fun skipsTheFirstAndLast15PercentOfLongGalleries() {
+        // 20 pages: 3 skipped at each end, so 3..16 remain.
+        assertEquals(listOf(3, 6, 10, 13, 16), WordCount.sampleIndexes(20))
+        // 40 pages: 6 skipped at each end, so 6..33 remain.
+        assertEquals(listOf(6, 13, 20, 26, 33), WordCount.sampleIndexes(40))
     }
 
     @Test

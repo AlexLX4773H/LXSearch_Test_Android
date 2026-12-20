@@ -43,11 +43,11 @@ val V2_END_ITEMS = listOf("Count Items", "Has Folders", "Total Size", "Count Fil
 val V2_LIST_CSV_HEADERS = LIST_CSV_HEADERS + V2_LIST_SUMMARY + V2_LIST + V2_END_ITEMS // 25 total
 val V2_VALID_EXT = listOf(".png", ".jpg", ".jpeg", ".gif", ".webp")
 
-// V3 specific headers: the 25 V2 columns, then word estimates and the facts the delta update compares.
+// V3 specific headers: the 25 V2 columns, then page analysis (words, color) and the facts the delta update compares.
 val V3_EXTRA_HEADERS = listOf(
-    "Avg Words Per Page", "Est Total Words", "Pages Sampled", "Leaf Name", "Type", "Total Bytes", "Modified"
+    "Avg Words Per Page", "Est Total Words", "Pages Sampled", "Is Color", "Leaf Name", "Type", "Total Bytes", "Modified"
 )
-val V3_LIST_CSV_HEADERS = V2_LIST_CSV_HEADERS + V3_EXTRA_HEADERS // 32 total
+val V3_LIST_CSV_HEADERS = V2_LIST_CSV_HEADERS + V3_EXTRA_HEADERS // 33 total
 const val V3_CSV_FILE_NAME = "filename_list_v3.csv"
 val ARCHIVE_EXTENSIONS = setOf(".cbz", ".zip", ".rar", ".cbr", ".7z", ".cb7", ".tar", ".cbt", ".gz", ".xz")
 val IMAGE_EXTENSIONS = setOf(".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tiff", ".avif")

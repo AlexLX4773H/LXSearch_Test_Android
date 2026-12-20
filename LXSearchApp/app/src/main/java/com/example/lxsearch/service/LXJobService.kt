@@ -135,8 +135,8 @@ class LXJobService : Service() {
                             resultData = count
                         }
                         FileListVersion.V3 -> {
-                            val result = MlKitWordCounter().use { counter ->
-                                CreateFileListV3.run(outputDir, inputDir, wordCounter = counter, isCancelled = isCancelledCheck) { progress ->
+                            val result = MlKitPageAnalyzer().use { analyzer ->
+                                CreateFileListV3.run(outputDir, inputDir, analyzer = analyzer, isCancelled = isCancelledCheck) { progress ->
                                     updateProgress(progress.message, progress.current)
                                 }
                             }
@@ -251,8 +251,9 @@ class LXJobService : Service() {
 
     private fun v3Summary(r: CreateFileListV3.Result): String = String.format(
         Locale.getDefault(),
-        "%,d galleries · +%,d new · %,d updated · %,d removed · %,d word counts (%,d pending)",
-        r.total, r.added, r.updated, r.removed, r.wordsCounted, r.wordsPending,
+        "%,d galleries · +%,d new · %,d updated · %,d removed · %,d word counts (%,d pending)" +
+            " · %,d color checks (%,d pending)",
+        r.total, r.added, r.updated, r.removed, r.wordsCounted, r.wordsPending, r.colorChecked, r.colorPending,
     )
 
     override fun onDestroy() {

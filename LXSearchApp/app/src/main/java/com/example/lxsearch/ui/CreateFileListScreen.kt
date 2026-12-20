@@ -45,7 +45,7 @@ private fun FileListVersion.description(): String = when (this) {
     FileListVersion.V2 ->
         "Enhanced scan with ComicInfo.xml/json parsing, parodies, groups, genre, writer, penciller, file sizes and statistics. Outputs filename_list_v2.csv."
     FileListVersion.V3 ->
-        "Updates filename_list_v3.csv in place. One row per gallery (image folder or .cbz/.zip), named after the parent folder when the folder has a default chapter name. Includes ComicInfo, sizes, page counts and average words per page (OCR on sampled pages). Only new or changed galleries are read."
+        "Updates filename_list_v3.csv in place. One row per gallery (image folder or .cbz/.zip), named after the parent folder when the folder has a default chapter name. Includes ComicInfo, sizes, page counts, average words per page and whether it's in color (both from sampled pages). Only new or changed galleries are read."
 }
 
 private fun FileListVersion.actionName(): String = if (this == FileListVersion.V3) "V3 Update" else "${name} Scan"
@@ -286,7 +286,7 @@ fun CreateFileListScreen(
                 text = {
                     Text(
                         if (version == FileListVersion.V3)
-                            "Are you sure you want to cancel the running job? If word counting has started, the counts finished so far are kept and the next V3 run continues with the rest."
+                            "Are you sure you want to cancel the running job? If reading pages has started, the word counts and color checks finished so far are kept and the next V3 run continues with the rest."
                         else
                             "Are you sure you want to cancel the running job? Scanning will stop immediately and existing index files will be kept untouched."
                     )
@@ -326,6 +326,8 @@ fun CreateFileListScreen(
                         "Removed" to "%,d".format(completedResult.removed),
                         "Word counts done" to "%,d".format(completedResult.wordsCounted),
                         "Word counts pending" to "%,d".format(completedResult.wordsPending),
+                        "Color checks done" to "%,d".format(completedResult.colorChecked),
+                        "Color checks pending" to "%,d".format(completedResult.colorPending),
                     )
                 )
             }

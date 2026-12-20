@@ -1,9 +1,12 @@
 package com.example.lxsearch.core
 
-/** Counts the words on one page of a gallery (OCR on Android; a fake in tests). */
-fun interface PageWordCounter {
-    /** Words found on [page], or null if the page couldn't be read. */
-    fun countWords(page: LocalMedia.Page): Int?
+/** What one page showed: its word count (only when asked for) and whether it is in color. */
+data class PageAnalysis(val words: Int?, val isColor: Boolean?)
+
+/** Reads one page of a gallery (OCR and color check on Android; a fake in tests). */
+fun interface PageAnalyzer {
+    /** [page]'s analysis, with OCR only when [countWords]; null if the page couldn't be read. */
+    fun analyze(page: LocalMedia.Page, countWords: Boolean): PageAnalysis?
 }
 
 /**
@@ -18,8 +21,8 @@ object WordCount {
     /** OCR tokens below this confidence are treated as artwork noise. 0 means "unknown" and is kept. */
     const val MIN_CONFIDENCE = 0.5f
 
-    /** Galleries this long or longer also skip their last page (usually credits or ads). */
-    private const val SKIP_LAST_FROM_PAGES = 6
+    /** Percent of pages skipped at each end (covers, credits, ads); at least one page per end. */
+    private const val SKIP_END_PERCENT = 15
 
     /** Single-letter words that are real English words. */
     private val SINGLE_LETTER_WORDS = setOf("a", "A", "I")
@@ -30,15 +33,17 @@ object WordCount {
     data class Stats(val avgWordsPerPage: Double, val pagesSampled: Int)
 
     /**
-     * Indexes (into the natural-ordered page list) of the pages to read. Skips the cover when there
-     * are more than 2 pages and the last page from [SKIP_LAST_FROM_PAGES] pages, then picks up to
-     * [maxSamples] evenly spaced pages from what is left.
+     * Indexes (into the natural-ordered page list) of the pages to read. Skips the first and last
+     * [SKIP_END_PERCENT]% of the pages (rounded down, but always at least the first and last page),
+     * then picks up to [maxSamples] evenly spaced pages from what is left. Galleries of 1 or 2 pages
+     * are read whole, since skipping both ends would leave nothing.
      */
     fun sampleIndexes(pageCount: Int, maxSamples: Int = MAX_SAMPLE_PAGES): List<Int> {
         if (pageCount <= 0) return emptyList()
         if (pageCount <= 2) return (0 until pageCount).toList()
-        val first = 1
-        val last = if (pageCount >= SKIP_LAST_FROM_PAGES) pageCount - 2 else pageCount - 1
+        val skip = maxOf(1, pageCount * SKIP_END_PERCENT / 100)
+        val first = skip
+        val last = pageCount - 1 - skip
         val span = last - first + 1
         if (span <= maxSamples) return (first..last).toList()
         val gaps = maxSamples - 1
