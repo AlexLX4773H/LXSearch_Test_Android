@@ -32,11 +32,28 @@ class WordCountTest {
     }
 
     @Test
-    fun skipsTheFirstAndLast15PercentOfLongGalleries() {
-        // 20 pages: 3 skipped at each end, so 3..16 remain.
-        assertEquals(listOf(3, 6, 10, 13, 16), WordCount.sampleIndexes(20))
-        // 40 pages: 6 skipped at each end, so 6..33 remain.
-        assertEquals(listOf(6, 13, 20, 26, 33), WordCount.sampleIndexes(40))
+    fun readsThirtyPercentOfLongGalleriesFromTheMiddle() {
+        // 20 pages: 3 skipped at each end, so 3..16 remain; 30% of 20 is 6 pages.
+        assertEquals(listOf(3, 6, 8, 11, 13, 16), WordCount.sampleIndexes(20))
+        // 40 pages: 6 skipped at each end, so 6..33 remain; 30% of 40 is 12 pages.
+        assertEquals(listOf(6, 8, 11, 13, 16, 18, 21, 23, 26, 28, 31, 33), WordCount.sampleIndexes(40))
+    }
+
+    @Test
+    fun roundsThirtyPercentUpAndSpreadsThePagesOverTheMiddle() {
+        // 61 pages: 9 skipped at each end (9..51 remain); 30% of 61 is 18.3, so 19 pages.
+        val pages = WordCount.sampleIndexes(61)
+        assertEquals(19, pages.size)
+        assertEquals(9, pages.first())
+        assertEquals(51, pages.last())
+        assertEquals(pages.sorted().distinct(), pages)
+        assertEquals(60, WordCount.sampleIndexes(200).size)
+    }
+
+    @Test
+    fun neverReadsFewerThanFivePagesWhenThereAreEnough() {
+        // 30% of 10 is 3, but at least 5 pages are read: 1..8 remain, 5 spread over them.
+        assertEquals(5, WordCount.sampleIndexes(10).size)
     }
 
     @Test
@@ -47,6 +64,14 @@ class WordCountTest {
         assertFalse(WordCount.isCountableWord("!!", 0.9f))
         assertFalse(WordCount.isCountableWord("42", 0.9f))
         assertFalse(WordCount.isCountableWord("", 0.9f))
+    }
+
+    @Test
+    fun rawWordsAreAnyTokenWithALetterWhateverItsLengthOrConfidence() {
+        assertTrue(WordCount.isRawWord("x"))
+        assertTrue(WordCount.isRawWord("Ahh♡"))
+        assertFalse(WordCount.isRawWord("♡♡"))
+        assertFalse(WordCount.isRawWord("123"))
     }
 
     @Test

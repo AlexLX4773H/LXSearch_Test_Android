@@ -49,6 +49,7 @@ class CreateFileListV3Test {
         private val onPage: (pagesReadSoFar: Int) -> Unit = {},
         private val color: (pageKey: String) -> Boolean = { false },
         private val words: (pageKey: String) -> Int = { 12 },
+        private val rawWords: (pageKey: String) -> Int = words,
     ) : PageAnalyzer {
         val pagesRead: MutableList<String> = Collections.synchronizedList(mutableListOf())
         val wordRequests: MutableList<Boolean> = Collections.synchronizedList(mutableListOf())
@@ -56,7 +57,11 @@ class CreateFileListV3Test {
             pagesRead.add(page.key)
             wordRequests.add(countWords)
             onPage(pagesRead.size)
-            return PageAnalysis(words = if (countWords) words(page.key) else null, isColor = color(page.key))
+            return PageAnalysis(
+                words = if (countWords) words(page.key) else null,
+                rawWords = if (countWords) rawWords(page.key) else null,
+                isColor = color(page.key),
+            )
         }
     }
 
@@ -197,7 +202,8 @@ class CreateFileListV3Test {
 
         val header = csv.readLines(Charsets.UTF_8).first().split(LIST_CSV_DELIMITER)
         val extras = listOf(
-            "Avg Words Per Page", "Est Total Words", "Pages Sampled", "Is Color", "Leaf Name", "Type", "Total Bytes", "Modified",
+            "Avg Words Per Page", "Est Total Words", "Pages Sampled", "Raw Words Per Page", "Is Color",
+            "Leaf Name", "Type", "Total Bytes", "Modified",
         )
         assertEquals(V2_LIST_CSV_HEADERS + extras, header)
     }
@@ -251,6 +257,29 @@ class CreateFileListV3Test {
     }
 
     // ---------------------------------------------------------------- color
+
+    @Test
+    fun readsThirtyPercentOfALongGallerysPages() {
+        val long = gallery(lib, "Long", *IntArray(20) { 10 + it })
+        val analyzer = FakeAnalyzer()
+
+        runV3(listOf(lib), analyzer)
+
+        assertEquals(6, analyzer.pagesRead.size)
+        assertEquals("6", rows().getValue(long.absolutePath)["Pages Sampled"])
+    }
+
+    @Test
+    fun keepsTheUnfilteredWordCountNextToTheCountedOne() {
+        // OCR found text on every page, but none of it passed the word filter.
+        val filtered = gallery(lib, "Filtered", 10, 11, 12, 13, 14, 15, 16)
+
+        runV3(listOf(lib), FakeAnalyzer(words = { 0 }, rawWords = { 7 }))
+
+        val row = rows().getValue(filtered.absolutePath)
+        assertEquals("0.0", row["Avg Words Per Page"])
+        assertEquals("7.0", row["Raw Words Per Page"])
+    }
 
     @Test
     fun marksAGalleryColorWhenAtLeastHalfItsSampledPagesAre() {
@@ -354,7 +383,7 @@ class CreateFileListV3Test {
         val rootA = tempFolder.newFolder("rootA")
         val rootB = tempFolder.newFolder("rootB")
         val original = gallery(rootA, "Moved Title", 10, 20, 30)
-        runV3(listOf(rootA, rootB), FakeAnalyzer(color = { true }, words = { 9 }))
+        runV3(listOf(rootA, rootB), FakeAnalyzer(color = { true }, words = { 9 }, rawWords = { 11 }))
         val moved = File(rootB, "Moved Title")
         assertTrue(original.renameTo(moved))
         val counter = FakeAnalyzer(words = { 1 })
@@ -363,6 +392,7 @@ class CreateFileListV3Test {
 
         assertTrue(counter.pagesRead.isEmpty())
         assertEquals("9.0", rows().getValue(moved.absolutePath)["Avg Words Per Page"])
+        assertEquals("11.0", rows().getValue(moved.absolutePath)["Raw Words Per Page"])
         assertEquals("true", rows().getValue(moved.absolutePath)["Is Color"])
         assertEquals(1, result.added)
         assertEquals(1, result.removed)
@@ -417,7 +447,7 @@ class CreateFileListV3Test {
             if (page.key.contains("${File.separator}B${File.separator}")) {
                 aWasSavedBeforeB = rows()[a.absolutePath]?.get("Avg Words Per Page") == "5.0"
             }
-            PageAnalysis(words = 5, isColor = false)
+            PageAnalysis(words = 5, rawWords = 5, isColor = false)
         }
 
         runV3(listOf(lib), counter, checkpointEvery = 1)
@@ -431,7 +461,7 @@ class CreateFileListV3Test {
         gallery(lib, "B", 11)
         val counter = PageAnalyzer { page, _ ->
             if (page.key.contains("${File.separator}B${File.separator}")) throw OutOfMemoryError("page too big")
-            PageAnalysis(words = 4, isColor = false)
+            PageAnalysis(words = 4, rawWords = 4, isColor = false)
         }
 
         assertThrows(Throwable::class.java) { runV3(listOf(lib), counter) }

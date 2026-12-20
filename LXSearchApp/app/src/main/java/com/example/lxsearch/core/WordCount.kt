@@ -1,7 +1,10 @@
 package com.example.lxsearch.core
 
-/** What one page showed: its word count (only when asked for) and whether it is in color. */
-data class PageAnalysis(val words: Int?, val isColor: Boolean?)
+/**
+ * What one page showed: its word count and the unfiltered count of OCR tokens with a letter
+ * (both only when asked for), and whether it is in color.
+ */
+data class PageAnalysis(val words: Int?, val rawWords: Int?, val isColor: Boolean?)
 
 /** Reads one page of a gallery (OCR and color check on Android; a fake in tests). */
 fun interface PageAnalyzer {
@@ -15,8 +18,11 @@ fun interface PageAnalyzer {
  */
 object WordCount {
 
-    /** Pages read per gallery; enough to rank galleries by how much text they have. */
-    const val MAX_SAMPLE_PAGES = 5
+    /** Share of a gallery's pages read (rounded up), from the middle; color uses the same pages. */
+    private const val SAMPLE_PERCENT = 30
+
+    /** At least this many pages are read when the gallery has them. */
+    const val MIN_SAMPLE_PAGES = 5
 
     /** OCR tokens below this confidence are treated as artwork noise. 0 means "unknown" and is kept. */
     const val MIN_CONFIDENCE = 0.5f
@@ -35,21 +41,26 @@ object WordCount {
     /**
      * Indexes (into the natural-ordered page list) of the pages to read. Skips the first and last
      * [SKIP_END_PERCENT]% of the pages (rounded down, but always at least the first and last page),
-     * then picks up to [maxSamples] evenly spaced pages from what is left. Galleries of 1 or 2 pages
-     * are read whole, since skipping both ends would leave nothing.
+     * then picks [SAMPLE_PERCENT]% of all pages (rounded up, at least [MIN_SAMPLE_PAGES]) evenly
+     * spaced over what is left, or all of it if that is fewer. Galleries of 1 or 2 pages are read
+     * whole, since skipping both ends would leave nothing.
      */
-    fun sampleIndexes(pageCount: Int, maxSamples: Int = MAX_SAMPLE_PAGES): List<Int> {
+    fun sampleIndexes(pageCount: Int): List<Int> {
         if (pageCount <= 0) return emptyList()
         if (pageCount <= 2) return (0 until pageCount).toList()
         val skip = maxOf(1, pageCount * SKIP_END_PERCENT / 100)
         val first = skip
         val last = pageCount - 1 - skip
         val span = last - first + 1
-        if (span <= maxSamples) return (first..last).toList()
-        val gaps = maxSamples - 1
+        val samples = maxOf(MIN_SAMPLE_PAGES, (pageCount * SAMPLE_PERCENT + 99) / 100)
+        if (span <= samples) return (first..last).toList()
+        val gaps = samples - 1
         // Rounded integer spacing, so the first and last candidates are always included.
-        return (0 until maxSamples).map { i -> first + (i * (span - 1) + gaps / 2) / gaps }
+        return (0 until samples).map { i -> first + (i * (span - 1) + gaps / 2) / gaps }
     }
+
+    /** Any OCR token with a letter, before the length and confidence filters (for diagnosing 0 counts). */
+    fun isRawWord(text: String): Boolean = text.any { it.isLetter() }
 
     /** Whether an OCR token counts as a word: has a letter, isn't a stray letter, isn't low confidence. */
     fun isCountableWord(text: String, confidence: Float): Boolean {

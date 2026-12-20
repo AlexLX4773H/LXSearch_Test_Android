@@ -45,6 +45,7 @@ object CreateFileListV3 {
     private val AVG_WORDS = COLUMN.getValue("Avg Words Per Page")
     private val EST_WORDS = COLUMN.getValue("Est Total Words")
     private val PAGES_SAMPLED = COLUMN.getValue("Pages Sampled")
+    private val RAW_WORDS = COLUMN.getValue("Raw Words Per Page")
     private val IS_COLOR = COLUMN.getValue("Is Color")
     private val TYPE = COLUMN.getValue("Type")
     private val TOTAL_BYTES = COLUMN.getValue("Total Bytes")
@@ -195,7 +196,7 @@ object CreateFileListV3 {
     /** Copies the word count and color check [source] already has into [row] (same content, other row). */
     private fun copyResults(source: List<String>, row: MutableList<String>) {
         if (!isPending(source)) {
-            for (column in listOf(AVG_WORDS, EST_WORDS, PAGES_SAMPLED)) row[column] = source[column]
+            for (column in listOf(AVG_WORDS, EST_WORDS, PAGES_SAMPLED, RAW_WORDS)) row[column] = source[column]
         }
         if (source[IS_COLOR].isNotBlank()) row[IS_COLOR] = source[IS_COLOR]
     }
@@ -238,7 +239,7 @@ object CreateFileListV3 {
             stats.imageCount.toString(),
             convertBytesToReadableSize(average),
         ) + listOf(
-            "", "", "", // word columns, filled from a previous count or by OCR
+            "", "", "", "", // word columns, filled from a previous count or by OCR
             "", // color, filled from a previous check or from the sampled pages
             gallery.leafName,
             typeOf(gallery),
@@ -298,11 +299,15 @@ object CreateFileListV3 {
 
     // ---------------------------------------------------------------- page analysis (words, color)
 
-    /** What one gallery's sampled pages gave: [words] only if [countedWords], [isColor] only if asked. */
+    /**
+     * What one gallery's sampled pages gave: [words] and [rawWords] (before the word filter) only if
+     * [countedWords], [isColor] only if asked.
+     */
     private class GalleryResult(
         val gallery: GalleryCandidate,
         val countedWords: Boolean,
         val words: WordCount.Stats?,
+        val rawWords: WordCount.Stats?,
         val isColor: Boolean?,
     )
 
@@ -360,7 +365,7 @@ object CreateFileListV3 {
                 if (finished != null) {
                     merge.rows[rowKey(finished.gallery)]?.let { row ->
                         if (finished.countedWords) {
-                            applyWords(row, finished.words)
+                            applyWords(row, finished.words, finished.rawWords)
                             wordCounts++
                         }
                         finished.isColor?.let {
@@ -407,6 +412,7 @@ object CreateFileListV3 {
             emptyList()
         }
         val counts = ArrayList<Int?>()
+        val rawCounts = ArrayList<Int?>()
         var colorPages = 0
         var checkedPages = 0
         for (index in WordCount.sampleIndexes(pages.size)) {
@@ -416,7 +422,10 @@ object CreateFileListV3 {
             } catch (_: Exception) {
                 null
             }
-            if (needsWords) counts += analysis?.words
+            if (needsWords) {
+                counts += analysis?.words
+                rawCounts += analysis?.rawWords
+            }
             analysis?.isColor?.let { color ->
                 checkedPages++
                 if (color) colorPages++
@@ -426,11 +435,13 @@ object CreateFileListV3 {
             gallery = gallery,
             countedWords = needsWords,
             words = if (needsWords) WordCount.average(counts) else null,
+            rawWords = if (needsWords) WordCount.average(rawCounts) else null,
             isColor = if (needsColor) ColorCheck.isColorGallery(colorPages, checkedPages) else null,
         )
     }
 
-    private fun applyWords(row: MutableList<String>, stats: WordCount.Stats?) {
+    private fun applyWords(row: MutableList<String>, stats: WordCount.Stats?, rawStats: WordCount.Stats?) {
+        row[RAW_WORDS] = rawStats?.let { String.format(Locale.US, "%.1f", it.avgWordsPerPage) } ?: ""
         if (stats == null) {
             row[AVG_WORDS] = ""
             row[EST_WORDS] = ""

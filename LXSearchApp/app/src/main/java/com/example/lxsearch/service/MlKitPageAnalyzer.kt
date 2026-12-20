@@ -29,8 +29,10 @@ class MlKitPageAnalyzer : PageAnalyzer, Closeable {
         val minShortSide = if (countWords) WordCount.MIN_SHORT_SIDE_PX else ColorCheck.THUMBNAIL_SHORT_SIDE_PX
         val bitmap = decode(page, minShortSide) ?: return null
         return try {
+            val words = if (countWords) countWordsOn(bitmap) else null
             PageAnalysis(
-                words = if (countWords) countWordsOn(bitmap) else null,
+                words = words?.counted,
+                rawWords = words?.raw,
                 isColor = isColor(bitmap),
             )
         } finally {
@@ -38,13 +40,16 @@ class MlKitPageAnalyzer : PageAnalyzer, Closeable {
         }
     }
 
-    private fun countWordsOn(bitmap: Bitmap): Int? = try {
+    /** Words that pass [WordCount.isCountableWord], and every token with a letter before that filter. */
+    private class PageWords(val counted: Int, val raw: Int)
+
+    private fun countWordsOn(bitmap: Bitmap): PageWords? = try {
         val text = Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap, 0)))
-        text.textBlocks.sumOf { block ->
-            block.lines.sumOf { line ->
-                line.elements.count { WordCount.isCountableWord(it.text, it.confidence) }
-            }
-        }
+        val elements = text.textBlocks.flatMap { block -> block.lines.flatMap { it.elements } }
+        PageWords(
+            counted = elements.count { WordCount.isCountableWord(it.text, it.confidence) },
+            raw = elements.count { WordCount.isRawWord(it.text) },
+        )
     } catch (_: Exception) {
         null
     }
