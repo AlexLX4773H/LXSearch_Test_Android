@@ -66,7 +66,7 @@ fun HomeScreen(
             Card(
                 onClick = {
                     when (runningJob.job) {
-                        is LXJob.CreateFileList -> onNavigate(CreateFileListRoute(runningJob.job.isV2))
+                        is LXJob.CreateFileList -> onNavigate(CreateFileListRoute(runningJob.job.version))
                         is LXJob.NameCircle -> onNavigate(NameCircleRoute)
                         is LXJob.MoveToTempScan,
                         is LXJob.MoveToTempMove,
@@ -164,7 +164,7 @@ fun HomeScreen(
 
         ActionCard(
             title = "Create File List",
-            description = "Scan folders and files, extract bracket metadata, and parse ComicInfo (V1 / V2)",
+            description = "Scan folders and files, extract bracket metadata, and parse ComicInfo (V1 / V2 / V3 with word counts)",
             accentColor = Primary,
             onClick = { onNavigate(CreateFileListRoute()) }
         )

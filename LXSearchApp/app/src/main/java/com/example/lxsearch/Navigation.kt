@@ -43,7 +43,7 @@ fun MainNavigation() {
                 intent.removeExtra("NAVIGATE_RUNNING_JOB")
                 val runningJob = (LXJobManager.jobState.value as? JobState.Running)?.job
                 when (runningJob) {
-                    is LXJob.CreateFileList -> backStack.add(CreateFileListRoute(runningJob.isV2))
+                    is LXJob.CreateFileList -> backStack.add(CreateFileListRoute(runningJob.version))
                     is LXJob.NameCircle -> backStack.add(NameCircleRoute)
                     is LXJob.MoveToTempScan,
                     is LXJob.MoveToTempMove,
@@ -79,7 +79,7 @@ fun MainNavigation() {
             }
             entry<CreateFileListRoute> { route ->
                 CreateFileListScreen(
-                    initialIsV2 = route.initialIsV2,
+                    initialVersion = route.initialVersion,
                     onBack = { backStack.removeLastOrNull() },
                     onNavigateToInputFiles = { fileName -> backStack.add(InputFilesRoute(fileName)) },
                     modifier = screenModifier

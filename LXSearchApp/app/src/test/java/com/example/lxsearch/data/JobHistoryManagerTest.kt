@@ -11,7 +11,7 @@ class JobHistoryManagerTest {
     @Test
     fun testJobKeys() {
         val keys = JobHistoryManager.JobKey.values()
-        assertEquals(3, keys.size)
+        assertEquals(4, keys.size)
 
         val v1 = JobHistoryManager.JobKey.CREATE_FILE_LIST_V1
         assertEquals("last_run_v1", v1.prefKey)
@@ -20,6 +20,10 @@ class JobHistoryManagerTest {
         val v2 = JobHistoryManager.JobKey.CREATE_FILE_LIST_V2
         assertEquals("last_run_v2", v2.prefKey)
         assertEquals("filename_list_v2.csv", v2.fileName)
+
+        val v3 = JobHistoryManager.JobKey.CREATE_FILE_LIST_V3
+        assertEquals("last_run_v3", v3.prefKey)
+        assertEquals("filename_list_v3.csv", v3.fileName)
 
         val nc = JobHistoryManager.JobKey.NAME_CIRCLE
         assertEquals("last_run_name_circle", nc.prefKey)

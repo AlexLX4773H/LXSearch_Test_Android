@@ -10,11 +10,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 
+/** Which Create File List job: V1 basic, V2 enhanced (full rebuilds), V3 delta update with word counts. */
+enum class FileListVersion { V1, V2, V3 }
+
 sealed interface LXJob {
     val title: String
 
-    data class CreateFileList(val isV2: Boolean) : LXJob {
-        override val title: String = if (isV2) "Create File List (V2)" else "Create File List (V1)"
+    data class CreateFileList(val version: FileListVersion) : LXJob {
+        override val title: String = "Create File List (${version.name})"
     }
 
     data object NameCircle : LXJob {

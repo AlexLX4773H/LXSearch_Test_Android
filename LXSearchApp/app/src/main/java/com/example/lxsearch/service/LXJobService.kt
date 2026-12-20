@@ -12,14 +12,17 @@ import androidx.core.app.ServiceCompat
 import com.example.lxsearch.MainActivity
 import com.example.lxsearch.core.CreateFileListV1
 import com.example.lxsearch.core.CreateFileListV2
+import com.example.lxsearch.core.CreateFileListV3
 import com.example.lxsearch.core.MoveFromSource
 import com.example.lxsearch.core.MoveToTemp
 import com.example.lxsearch.core.NameCircleRelation
+import com.example.lxsearch.data.JobHistoryManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 class LXJobService : Service() {
 
@@ -79,7 +82,7 @@ class LXJobService : Service() {
             startForeground(NotificationHelper.NOTIFICATION_ID_PROGRESS, initialNotification)
         }
 
-        wakeLock?.acquire(30 * 60 * 1000L) // 30 minutes max safety limit
+        wakeLock?.acquire(wakeLockTimeoutMs(job))
 
         activeExecutionJob = serviceScope.launch {
             executeJob(job)
@@ -117,19 +120,31 @@ class LXJobService : Service() {
 
             when (job) {
                 is LXJob.CreateFileList -> {
-                    val count = if (job.isV2) {
-                        CreateFileListV2.run(outputDir, inputDir, isCancelled = isCancelledCheck) { progress ->
-                            updateProgress("${progress.current}: ${progress.name}", progress.current)
+                    when (job.version) {
+                        FileListVersion.V1, FileListVersion.V2 -> {
+                            val count = if (job.version == FileListVersion.V2) {
+                                CreateFileListV2.run(outputDir, inputDir, isCancelled = isCancelledCheck) { progress ->
+                                    updateProgress("${progress.current}: ${progress.name}", progress.current)
+                                }
+                            } else {
+                                CreateFileListV1.run(outputDir, inputDir, isCancelled = isCancelledCheck) { progress ->
+                                    updateProgress("${progress.current}: ${progress.name}", progress.current)
+                                }
+                            }
+                            summary = "Processed $count items successfully."
+                            resultData = count
                         }
-                    } else {
-                        CreateFileListV1.run(outputDir, inputDir, isCancelled = isCancelledCheck) { progress ->
-                            updateProgress("${progress.current}: ${progress.name}", progress.current)
+                        FileListVersion.V3 -> {
+                            val result = MlKitWordCounter().use { counter ->
+                                CreateFileListV3.run(outputDir, inputDir, wordCounter = counter, isCancelled = isCancelledCheck) { progress ->
+                                    updateProgress(progress.message, progress.current)
+                                }
+                            }
+                            summary = v3Summary(result)
+                            resultData = result
                         }
                     }
-                    summary = "Processed $count items successfully."
-                    resultData = count
-                    val key = if (job.isV2) com.example.lxsearch.data.JobHistoryManager.JobKey.CREATE_FILE_LIST_V2 else com.example.lxsearch.data.JobHistoryManager.JobKey.CREATE_FILE_LIST_V1
-                    com.example.lxsearch.data.JobHistoryManager.recordLastRun(this@LXJobService, key)
+                    JobHistoryManager.recordLastRun(this@LXJobService, historyKey(job.version))
                 }
                 is LXJob.NameCircle -> {
                     val r = NameCircleRelation.run(outputDir, inputDir, isCancelled = isCancelledCheck) { progress ->
@@ -137,7 +152,7 @@ class LXJobService : Service() {
                     }
                     summary = "Processed ${r.seriesCount} series (${r.duplicateCount} duplicates found)."
                     resultData = r
-                    com.example.lxsearch.data.JobHistoryManager.recordLastRun(this@LXJobService, com.example.lxsearch.data.JobHistoryManager.JobKey.NAME_CIRCLE)
+                    JobHistoryManager.recordLastRun(this@LXJobService, JobHistoryManager.JobKey.NAME_CIRCLE)
                 }
                 is LXJob.MoveToTempScan -> {
                     updateProgress("Scanning for empty and incomplete folders...")
@@ -224,6 +239,22 @@ class LXJobService : Service() {
         }
     }
 
+    /** V3's first run can OCR a whole library, so it may hold the CPU awake longer than other jobs. */
+    private fun wakeLockTimeoutMs(job: LXJob): Long =
+        if (job is LXJob.CreateFileList && job.version == FileListVersion.V3) V3_WAKE_LOCK_MS else DEFAULT_WAKE_LOCK_MS
+
+    private fun historyKey(version: FileListVersion): JobHistoryManager.JobKey = when (version) {
+        FileListVersion.V1 -> JobHistoryManager.JobKey.CREATE_FILE_LIST_V1
+        FileListVersion.V2 -> JobHistoryManager.JobKey.CREATE_FILE_LIST_V2
+        FileListVersion.V3 -> JobHistoryManager.JobKey.CREATE_FILE_LIST_V3
+    }
+
+    private fun v3Summary(r: CreateFileListV3.Result): String = String.format(
+        Locale.getDefault(),
+        "%,d galleries · +%,d new · %,d updated · %,d removed · %,d word counts (%,d pending)",
+        r.total, r.added, r.updated, r.removed, r.wordsCounted, r.wordsPending,
+    )
+
     override fun onDestroy() {
         super.onDestroy()
         if (wakeLock?.isHeld == true) {
@@ -236,5 +267,7 @@ class LXJobService : Service() {
 
     companion object {
         const val ACTION_CANCEL = "com.example.lxsearch.service.ACTION_CANCEL"
+        private const val DEFAULT_WAKE_LOCK_MS = 30 * 60 * 1000L // 30 minutes max safety limit
+        private const val V3_WAKE_LOCK_MS = 3 * 60 * 60 * 1000L // V3 saves progress, so a longer run is safe
     }
 }

@@ -60,7 +60,7 @@ object LocalMedia {
     }
 
     /** Extensions that are certainly files, so [probeImages] can skip the isDirectory check for them. */
-    private val KNOWN_FILE_EXTENSIONS = IMAGE_EXTENSIONS + ARCHIVE_EXTENSIONS + setOf(
+    internal val KNOWN_FILE_EXTENSIONS = IMAGE_EXTENSIONS + ARCHIVE_EXTENSIONS + setOf(
         ".txt", ".xml", ".json", ".torrent", ".nfo", ".db", ".ini", ".url", ".html", ".htm",
         ".pdf", ".epub", ".mp4", ".mkv", ".webm", ".avi", ".mp3", ".csv", ".log", ".exe",
     )
@@ -90,7 +90,8 @@ object LocalMedia {
         return ImageProbe(0, false)
     }
 
-    private fun subfolders(parent: File, names: Array<String>): List<File> = names
+    /** Visible subfolders of [parent] from its listed [names]; only names without a known file extension are stat'ed. */
+    internal fun subfolders(parent: File, names: Array<String>): List<File> = names
         .filter { !it.startsWith(".") && extensionOf(it) !in KNOWN_FILE_EXTENSIONS }
         .map { File(parent, it) }
         .filter { it.isDirectory }

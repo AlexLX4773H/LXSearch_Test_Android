@@ -14,6 +14,7 @@ object JobHistoryManager {
     enum class JobKey(val prefKey: String, val fileName: String) {
         CREATE_FILE_LIST_V1("last_run_v1", "filename_list.csv"),
         CREATE_FILE_LIST_V2("last_run_v2", "filename_list_v2.csv"),
+        CREATE_FILE_LIST_V3("last_run_v3", "filename_list_v3.csv"),
         NAME_CIRCLE("last_run_name_circle", "name_circle_relation.json")
     }
 

@@ -1,6 +1,5 @@
 package com.example.lxsearch.ui
 
-import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -20,70 +19,90 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.lxsearch.MainActivity
-import com.example.lxsearch.core.CreateFileListV1
-import com.example.lxsearch.core.CreateFileListV2
+import com.example.lxsearch.core.CreateFileListV3
+import com.example.lxsearch.data.JobHistoryManager
+import com.example.lxsearch.service.FileListVersion
+import com.example.lxsearch.service.JobState
+import com.example.lxsearch.service.LXJob
+import com.example.lxsearch.service.LXJobManager
 import com.example.lxsearch.theme.*
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+
+private fun FileListVersion.historyKey(): JobHistoryManager.JobKey = when (this) {
+    FileListVersion.V1 -> JobHistoryManager.JobKey.CREATE_FILE_LIST_V1
+    FileListVersion.V2 -> JobHistoryManager.JobKey.CREATE_FILE_LIST_V2
+    FileListVersion.V3 -> JobHistoryManager.JobKey.CREATE_FILE_LIST_V3
+}
+
+private fun FileListVersion.chipLabel(): String = when (this) {
+    FileListVersion.V1 -> "V1 Basic"
+    FileListVersion.V2 -> "V2 Enhanced"
+    FileListVersion.V3 -> "V3 Delta"
+}
+
+private fun FileListVersion.description(): String = when (this) {
+    FileListVersion.V1 ->
+        "Scans configured directories for folders and files, extracts bracket metadata from names. Outputs filename_list.csv, list.txt, count.txt."
+    FileListVersion.V2 ->
+        "Enhanced scan with ComicInfo.xml/json parsing, parodies, groups, genre, writer, penciller, file sizes and statistics. Outputs filename_list_v2.csv."
+    FileListVersion.V3 ->
+        "Updates filename_list_v3.csv in place. One row per gallery (image folder or .cbz/.zip), named after the parent folder when the folder has a default chapter name. Includes ComicInfo, sizes, page counts and average words per page (OCR on sampled pages). Only new or changed galleries are read."
+}
+
+private fun FileListVersion.actionName(): String = if (this == FileListVersion.V3) "V3 Update" else "${name} Scan"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CreateFileListScreen(
     onBack: () -> Unit,
     onNavigateToInputFiles: ((String) -> Unit)? = null,
-    initialIsV2: Boolean? = null,
+    initialVersion: FileListVersion? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val jobState by com.example.lxsearch.service.LXJobManager.jobState.collectAsState()
-    val allLogs by com.example.lxsearch.service.LXJobManager.recentLogs.collectAsState()
+    val jobState by LXJobManager.jobState.collectAsState()
+    val allLogs by LXJobManager.recentLogs.collectAsState()
 
-    val currentJob = (jobState as? com.example.lxsearch.service.JobState.Running)?.job
-    val completedJob = (jobState as? com.example.lxsearch.service.JobState.Completed)?.job
-    val cancelledJob = (jobState as? com.example.lxsearch.service.JobState.Cancelled)?.job
+    val currentJob = (jobState as? JobState.Running)?.job as? LXJob.CreateFileList
+    val completedJob = (jobState as? JobState.Completed)?.job as? LXJob.CreateFileList
+    val cancelledJob = (jobState as? JobState.Cancelled)?.job as? LXJob.CreateFileList
 
-    var isV2 by remember {
+    var version by remember {
         mutableStateOf(
-            initialIsV2
-                ?: (currentJob as? com.example.lxsearch.service.LXJob.CreateFileList)?.isV2
-                ?: (completedJob as? com.example.lxsearch.service.LXJob.CreateFileList)?.isV2
-                ?: (cancelledJob as? com.example.lxsearch.service.LXJob.CreateFileList)?.isV2
-                ?: false
+            initialVersion
+                ?: currentJob?.version
+                ?: completedJob?.version
+                ?: cancelledJob?.version
+                ?: FileListVersion.V1
         )
     }
 
     var showCancelDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(initialIsV2) {
-        if (initialIsV2 != null) {
-            isV2 = initialIsV2
+    LaunchedEffect(initialVersion) {
+        if (initialVersion != null) {
+            version = initialVersion
         }
     }
 
     LaunchedEffect(currentJob) {
-        if (currentJob is com.example.lxsearch.service.LXJob.CreateFileList) {
-            isV2 = currentJob.isV2
+        if (currentJob != null) {
+            version = currentJob.version
         }
     }
 
-    val isThisJobRunning = currentJob is com.example.lxsearch.service.LXJob.CreateFileList && currentJob.isV2 == isV2
-    val isThisJobCompleted = completedJob is com.example.lxsearch.service.LXJob.CreateFileList && completedJob.isV2 == isV2
-    val isThisJobCancelled = cancelledJob is com.example.lxsearch.service.LXJob.CreateFileList && cancelledJob.isV2 == isV2
-    val isAnyJobRunning = jobState is com.example.lxsearch.service.JobState.Running
+    val isThisJobRunning = currentJob?.version == version
+    val isThisJobCompleted = completedJob?.version == version
+    val isThisJobCancelled = cancelledJob?.version == version
+    val isAnyJobRunning = jobState is JobState.Running
 
     val logLines = if (isThisJobRunning || isThisJobCompleted || isThisJobCancelled) allLogs else emptyList()
 
-    val completedCount = if (isThisJobCompleted) {
-        (jobState as? com.example.lxsearch.service.JobState.Completed)?.resultData as? Int
-    } else null
+    val completedResult = if (isThisJobCompleted) (jobState as? JobState.Completed)?.resultData else null
 
     var lastRunTimestamp by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(isV2, jobState) {
-        val key = if (isV2) com.example.lxsearch.data.JobHistoryManager.JobKey.CREATE_FILE_LIST_V2 else com.example.lxsearch.data.JobHistoryManager.JobKey.CREATE_FILE_LIST_V1
-        lastRunTimestamp = com.example.lxsearch.data.JobHistoryManager.getLastRunFormatted(context, key)
+    LaunchedEffect(version, jobState) {
+        lastRunTimestamp = JobHistoryManager.getLastRunFormatted(context, version.historyKey())
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -111,47 +130,31 @@ fun CreateFileListScreen(
 
         Spacer(Modifier.height(16.dp))
 
-        // Version Toggle
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FilterChip(
-                selected = !isV2,
-                onClick = {
-                    if (isV2) {
-                        isV2 = false
-                        if (!isAnyJobRunning) {
-                            com.example.lxsearch.service.LXJobManager.clearLogs()
-                            com.example.lxsearch.service.LXJobManager.resetToIdle()
+        // Version picker
+        val versions = FileListVersion.entries
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            versions.forEachIndexed { index, option ->
+                SegmentedButton(
+                    selected = version == option,
+                    onClick = {
+                        if (version != option) {
+                            version = option
+                            if (!isAnyJobRunning) {
+                                LXJobManager.clearLogs()
+                                LXJobManager.resetToIdle()
+                            }
                         }
-                    }
-                },
-                label = { Text("V1 — Basic") },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = PrimaryContainer,
-                    selectedLabelColor = OnPrimaryContainer,
-                )
-            )
-            Spacer(Modifier.width(12.dp))
-            FilterChip(
-                selected = isV2,
-                onClick = {
-                    if (!isV2) {
-                        isV2 = true
-                        if (!isAnyJobRunning) {
-                            com.example.lxsearch.service.LXJobManager.clearLogs()
-                            com.example.lxsearch.service.LXJobManager.resetToIdle()
-                        }
-                    }
-                },
-                label = { Text("V2 — Enhanced") },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = PrimaryContainer,
-                    selectedLabelColor = OnPrimaryContainer,
-                )
-            )
+                    },
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = versions.size),
+                    icon = {},
+                    colors = SegmentedButtonDefaults.colors(
+                        activeContainerColor = PrimaryContainer,
+                        activeContentColor = OnPrimaryContainer,
+                    ),
+                ) {
+                    Text(option.chipLabel(), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+            }
         }
 
         Spacer(Modifier.height(8.dp))
@@ -163,10 +166,7 @@ fun CreateFileListScreen(
             colors = CardDefaults.cardColors(containerColor = SurfaceVariant),
         ) {
             Text(
-                text = if (isV2)
-                    "Enhanced scan with ComicInfo.xml/json parsing, parodies, groups, genre, writer, penciller, file sizes and statistics. Outputs filename_list_v2.csv."
-                else
-                    "Scans configured directories for folders and files, extracts bracket metadata from names. Outputs filename_list.csv, list.txt, count.txt.",
+                text = version.description(),
                 style = MaterialTheme.typography.bodySmall,
                 color = OnSurfaceVariant,
                 modifier = Modifier.padding(12.dp),
@@ -268,32 +268,34 @@ fun CreateFileListScreen(
         } else {
             Button(
                 onClick = {
-                    com.example.lxsearch.service.LXJobManager.startJob(
-                        context,
-                        com.example.lxsearch.service.LXJob.CreateFileList(isV2)
-                    )
+                    LXJobManager.startJob(context, LXJob.CreateFileList(version))
                 },
                 enabled = !isAnyJobRunning,
                 modifier = Modifier.fillMaxWidth().height(48.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Primary),
             ) {
-                Text("Run ${if (isV2) "V2" else "V1"} Scan", color = OnPrimary, fontWeight = FontWeight.SemiBold)
+                Text("Run ${version.actionName()}", color = OnPrimary, fontWeight = FontWeight.SemiBold)
             }
         }
 
         if (showCancelDialog) {
             AlertDialog(
                 onDismissRequest = { showCancelDialog = false },
-                title = { Text("Abort ${if (isV2) "V2" else "V1"} Scan?") },
+                title = { Text("Abort ${version.actionName()}?") },
                 text = {
-                    Text("Are you sure you want to cancel the running job? Scanning will stop immediately and existing index files will be kept untouched.")
+                    Text(
+                        if (version == FileListVersion.V3)
+                            "Are you sure you want to cancel the running job? If word counting has started, the counts finished so far are kept and the next V3 run continues with the rest."
+                        else
+                            "Are you sure you want to cancel the running job? Scanning will stop immediately and existing index files will be kept untouched."
+                    )
                 },
                 confirmButton = {
                     Button(
                         onClick = {
                             showCancelDialog = false
-                            com.example.lxsearch.service.LXJobManager.cancelJob(context)
+                            LXJobManager.cancelJob(context)
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                     ) {
@@ -308,25 +310,24 @@ fun CreateFileListScreen(
             )
         }
 
-        // Result count
-        if (completedCount != null && completedCount >= 0) {
-            Spacer(Modifier.height(8.dp))
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = SecondaryContainer),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("Total Items Processed", color = OnSecondaryContainer)
-                    Text(
-                        "$completedCount",
-                        color = OnSecondaryContainer,
-                        fontWeight = FontWeight.Bold,
+        // Result
+        when (completedResult) {
+            is Int -> if (completedResult >= 0) {
+                Spacer(Modifier.height(8.dp))
+                ResultCard(listOf("Total Items Processed" to "$completedResult"))
+            }
+            is CreateFileListV3.Result -> {
+                Spacer(Modifier.height(8.dp))
+                ResultCard(
+                    listOf(
+                        "Galleries" to "%,d".format(completedResult.total),
+                        "New" to "%,d".format(completedResult.added),
+                        "Updated" to "%,d".format(completedResult.updated),
+                        "Removed" to "%,d".format(completedResult.removed),
+                        "Word counts done" to "%,d".format(completedResult.wordsCounted),
+                        "Word counts pending" to "%,d".format(completedResult.wordsPending),
                     )
-                }
+                )
             }
         }
 
@@ -350,8 +351,8 @@ fun CreateFileListScreen(
                     color = Primary,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.clickable {
-                        com.example.lxsearch.service.LXJobManager.clearLogs()
-                        com.example.lxsearch.service.LXJobManager.resetToIdle()
+                        LXJobManager.clearLogs()
+                        LXJobManager.resetToIdle()
                     }
                 )
             }
@@ -384,6 +385,25 @@ fun CreateFileListScreen(
                         color = if (line.startsWith("✓")) Success else OnSurfaceVariant,
                         modifier = Modifier.padding(vertical = 1.dp),
                     )
+                }
+            }
+        }
+    }
+}
+
+/** Label/value rows summarising the finished job. */
+@Composable
+private fun ResultCard(rows: List<Pair<String, String>>) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = SecondaryContainer),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            for ((label, value) in rows) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(label, color = OnSecondaryContainer)
+                    Text(value, color = OnSecondaryContainer, fontWeight = FontWeight.Bold)
                 }
             }
         }

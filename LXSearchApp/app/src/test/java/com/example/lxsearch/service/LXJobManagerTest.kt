@@ -1,5 +1,6 @@
 package com.example.lxsearch.service
 
+import com.example.lxsearch.CreateFileListRoute
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -33,7 +34,7 @@ class LXJobManagerTest {
     @Test
     fun testProgressUpdate() {
         // Manually simulate a running job transition without launching Android Service context
-        val job = LXJob.CreateFileList(isV2 = true)
+        val job = LXJob.CreateFileList(FileListVersion.V2)
         val runningState = JobState.Running(job, "Starting...", 0)
 
         // Inject running state for test verification
@@ -82,7 +83,7 @@ class LXJobManagerTest {
 
     @Test
     fun testResetToIdle() {
-        val job = LXJob.CreateFileList(isV2 = false)
+        val job = LXJob.CreateFileList(FileListVersion.V1)
         LXJobManager.startJobStateForTesting(job)
         assertTrue(LXJobManager.isJobRunning())
 
@@ -93,24 +94,17 @@ class LXJobManagerTest {
 
     @Test
     fun testCreateFileListJobAndRoute() {
-        val v1Job = LXJob.CreateFileList(isV2 = false)
-        assertEquals("Create File List (V1)", v1Job.title)
-        assertFalse(v1Job.isV2)
+        assertEquals("Create File List (V1)", LXJob.CreateFileList(FileListVersion.V1).title)
+        assertEquals("Create File List (V2)", LXJob.CreateFileList(FileListVersion.V2).title)
+        assertEquals("Create File List (V3)", LXJob.CreateFileList(FileListVersion.V3).title)
 
-        val v2Job = LXJob.CreateFileList(isV2 = true)
-        assertEquals("Create File List (V2)", v2Job.title)
-        assertTrue(v2Job.isV2)
-
-        val defaultRoute = com.example.lxsearch.CreateFileListRoute()
-        assertNull(defaultRoute.initialIsV2)
-
-        val v2Route = com.example.lxsearch.CreateFileListRoute(initialIsV2 = true)
-        assertEquals(true, v2Route.initialIsV2)
+        assertNull(CreateFileListRoute().initialVersion)
+        assertEquals(FileListVersion.V3, CreateFileListRoute(initialVersion = FileListVersion.V3).initialVersion)
     }
 
     @Test
     fun testJobCancellation() {
-        val job = LXJob.CreateFileList(isV2 = true)
+        val job = LXJob.CreateFileList(FileListVersion.V2)
         LXJobManager.startJobStateForTesting(job)
         assertTrue(LXJobManager.isJobRunning())
         assertFalse(LXJobManager.isCancelled)

@@ -90,6 +90,9 @@ dependencies {
   // JSON parsing for the report viewer (JVM-testable, unlike org.json)
   implementation(libs.kotlinx.serialization.json)
 
+  // On-device OCR (bundled Latin model) for File List V3 words per page
+  implementation(libs.mlkit.text.recognition)
+
   // SMB client
   implementation("com.hierynomus:smbj:0.13.0")
 }
