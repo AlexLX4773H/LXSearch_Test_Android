@@ -111,7 +111,7 @@ private fun toViewResult(hit: SearchEngine.SearchResult): ViewResult {
     val kind = LocalMedia.classify(hit.folder)
     val probe = if (kind == LocalMedia.Kind.FOLDER) LocalMedia.probeImages(File(hit.folder)) else null
     val size = if (kind == LocalMedia.Kind.ARCHIVE) File(hit.folder).length() else 0L
-    return ViewResult(hit.name, hit.folder, kind, probe, hiddenReason(kind, probe?.hasImages ?: false, size))
+    return ViewResult(hit.name, hit.folder, kind, probe, hiddenReason(kind, probe?.hasViewableFiles ?: false, size))
 }
 
 /** Checks all hits on disk in parallel (bounded), dropping .torrent files, keeping the engine's order. */
@@ -124,7 +124,7 @@ private suspend fun toViewResults(hits: List<SearchEngine.SearchResult>): List<V
 
 /**
  * Searches the V1 file list (filename_list.csv) and opens a chosen hit in the folder browser or
- * reader. Each hit is checked live on disk: folders without images (up to two levels down), SMB
+ * reader. Each hit is checked live on disk: folders without images or text (up to two levels down), SMB
  * entries, missing paths and tiny archives are hidden unless the user asks to see them. .torrent
  * files are never shown.
  */
@@ -293,7 +293,7 @@ private fun ResultList(
             colors = CardDefaults.cardColors(containerColor = SurfaceVariant),
         ) {
             Text(
-                if (hidden.isEmpty()) "No results found." else "No folders with images found.",
+                if (hidden.isEmpty()) "No results found." else "No viewable results found.",
                 modifier = Modifier.padding(16.dp),
                 color = OnSurfaceVariant,
             )
@@ -345,7 +345,8 @@ private fun ResultCard(
                     when {
                         probe.directImages > 0 -> "${probe.directImages} images"
                         probe.foundBelow -> "Images in subfolders"
-                        else -> "No images"
+                        probe.textOnly -> "Text files"
+                        else -> "No images or text files"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = Secondary,
@@ -361,6 +362,7 @@ private fun kindChip(kind: LocalMedia.Kind): Pair<String, Color>? = when (kind) 
     LocalMedia.Kind.FOLDER -> "Folder" to Primary
     LocalMedia.Kind.ARCHIVE -> "Archive" to Secondary
     LocalMedia.Kind.IMAGE -> "Image" to Secondary
+    LocalMedia.Kind.TEXT -> "Text" to Secondary
     LocalMedia.Kind.OTHER -> "File" to Tertiary
     LocalMedia.Kind.SMB, LocalMedia.Kind.MISSING -> null
 }

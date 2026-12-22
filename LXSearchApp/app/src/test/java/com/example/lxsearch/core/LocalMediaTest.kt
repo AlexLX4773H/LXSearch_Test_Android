@@ -74,13 +74,13 @@ class LocalMediaTest {
         val dir = temp.newFolder("book")
         val archive = zipWith("book.zip", mapOf("1.jpg" to byteArrayOf(1)))
         val image = File(dir, "1.jpg").apply { writeText("x") }
-        val other = File(dir, "notes.txt").apply { writeText("x") }
+        val text = File(dir, "notes.txt").apply { writeText("x") }
         val rar = File(dir, "book.rar").apply { writeText("x") }
 
         assertEquals(LocalMedia.Kind.FOLDER, LocalMedia.classify(dir.absolutePath))
         assertEquals(LocalMedia.Kind.ARCHIVE, LocalMedia.classify(archive.absolutePath))
         assertEquals(LocalMedia.Kind.IMAGE, LocalMedia.classify(image.absolutePath))
-        assertEquals(LocalMedia.Kind.OTHER, LocalMedia.classify(other.absolutePath))
+        assertEquals(LocalMedia.Kind.TEXT, LocalMedia.classify(text.absolutePath))
         assertEquals(LocalMedia.Kind.OTHER, LocalMedia.classify(rar.absolutePath))
         assertEquals(LocalMedia.Kind.MISSING, LocalMedia.classify(File(dir, "gone").absolutePath))
         assertEquals(LocalMedia.Kind.SMB, LocalMedia.classify("""\\192.168.1.2\Share\Book"""))
@@ -125,6 +125,7 @@ class LocalMediaTest {
         val junk = temp.newFolder("junk")
         listOf("book.torrent", "readme.txt", "sub/info.json").forEach { touch(junk, it) }
         assertFalse(LocalMedia.probeImages(junk).hasImages)
+        assertTrue(LocalMedia.probeImages(junk).textOnly)
         assertFalse(LocalMedia.probeImages(File(temp.root, "does-not-exist")).hasImages)
     }
 

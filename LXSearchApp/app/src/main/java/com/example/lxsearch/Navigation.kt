@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
+import com.example.lxsearch.core.LocalMedia
 import com.example.lxsearch.service.JobState
 import com.example.lxsearch.service.LXJob
 import com.example.lxsearch.service.LXJobManager
@@ -29,6 +30,7 @@ import com.example.lxsearch.ui.reports.ReportsScreen
 import com.example.lxsearch.ui.searchview.FolderBrowserScreen
 import com.example.lxsearch.ui.searchview.ReaderScreen
 import com.example.lxsearch.ui.searchview.SearchViewScreen
+import com.example.lxsearch.ui.searchview.TextReaderScreen
 
 @Composable
 fun MainNavigation() {
@@ -131,6 +133,14 @@ fun MainNavigation() {
                 )
             }
             entry<ReaderRoute> { route ->
+                if (route.startEntry == null && LocalMedia.isText(route.sourcePath)) {
+                    TextReaderScreen(
+                        file = java.io.File(route.sourcePath),
+                        onBack = { backStack.removeLastOrNull() },
+                        modifier = screenModifier,
+                    )
+                    return@entry
+                }
                 // Full-bleed: no safe-drawing or side padding while reading.
                 ReaderScreen(
                     sourcePath = route.sourcePath,

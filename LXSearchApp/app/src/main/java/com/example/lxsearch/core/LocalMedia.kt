@@ -4,10 +4,10 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.util.zip.ZipFile
 
-/** Listing and classification of local folders, images and .cbz/.zip archives for the viewer. */
+/** Listing and classification of local folders, text files, images and .cbz/.zip archives for the viewer. */
 object LocalMedia {
 
-    enum class Kind { FOLDER, ARCHIVE, IMAGE, OTHER, SMB, MISSING }
+    enum class Kind { FOLDER, ARCHIVE, IMAGE, TEXT, OTHER, SMB, MISSING }
 
     /** Archives the reader can open (java.util.zip only handles zip-based formats). */
     val READABLE_ARCHIVE_EXTENSIONS = setOf(".cbz", ".zip")
@@ -32,6 +32,14 @@ object LocalMedia {
 
     fun extensionOf(name: String): String =
         if (name.contains('.')) "." + name.substringAfterLast('.').lowercase() else ""
+
+    private val textExtensions = setOf(
+        ".xml", ".json", ".jsonl", ".txt", ".csv", ".tsv", ".log", ".md", ".markdown",
+        ".yaml", ".yml", ".toml", ".ini", ".conf", ".cfg", ".properties", ".nfo", ".url",
+        ".html", ".htm", ".css", ".js", ".sql", ".srt", ".vtt", ".xsd", ".xsl",
+    )
+
+    fun isText(name: String): Boolean = extensionOf(name) in textExtensions
 
     fun isImage(name: String): Boolean = extensionOf(name) in IMAGE_EXTENSIONS
 
@@ -72,22 +80,24 @@ object LocalMedia {
             file.isDirectory -> Kind.FOLDER
             isReadableArchive(file.name) -> Kind.ARCHIVE
             isImage(file.name) -> Kind.IMAGE
+            isText(file.name) -> Kind.TEXT
             else -> Kind.OTHER
         }
     }
 
     /**
      * Result of [probeImages]: image files directly in the folder, and whether an image was found
-     * further down when there were none directly inside.
+     * further down. When no images are found, textOnly indicates readable text was found.
      */
-    data class ImageProbe(val directImages: Int, val foundBelow: Boolean) {
+    data class ImageProbe(val directImages: Int, val foundBelow: Boolean, val textOnly: Boolean = false) {
         val hasImages: Boolean get() = directImages > 0 || foundBelow
+        val hasViewableFiles: Boolean get() = hasImages || textOnly
     }
 
     /** Extensions that are certainly files, so [probeImages] can skip the isDirectory check for them. */
-    internal val KNOWN_FILE_EXTENSIONS = IMAGE_EXTENSIONS + ARCHIVE_EXTENSIONS + setOf(
-        ".txt", ".xml", ".json", ".torrent", ".nfo", ".db", ".ini", ".url", ".html", ".htm",
-        ".pdf", ".epub", ".mp4", ".mkv", ".webm", ".avi", ".mp3", ".csv", ".log", ".exe",
+    internal val KNOWN_FILE_EXTENSIONS = IMAGE_EXTENSIONS + ARCHIVE_EXTENSIONS + textExtensions + setOf(
+        ".torrent", ".db",
+        ".pdf", ".epub", ".mp4", ".mkv", ".webm", ".avi", ".mp3", ".exe",
     )
 
     /**
@@ -101,18 +111,20 @@ object LocalMedia {
         val direct = names.count { !it.startsWith(".") && isImage(it) }
         if (direct > 0) return ImageProbe(direct, false)
 
+        var hasText = names.any { !it.startsWith(".") && isText(it) }
         var level = subfolders(folder, names)
-        repeat(maxDepth) { depth ->
+        for (depth in 0 until maxDepth) {
             val next = mutableListOf<File>()
             for (dir in level) {
                 val childNames = dir.list() ?: continue
                 if (childNames.any { !it.startsWith(".") && isImage(it) }) return ImageProbe(0, true)
+                if (!hasText) hasText = childNames.any { !it.startsWith(".") && isText(it) }
                 if (depth < maxDepth - 1) next += subfolders(dir, childNames)
             }
-            if (next.isEmpty()) return ImageProbe(0, false)
+            if (next.isEmpty()) break
             level = next
         }
-        return ImageProbe(0, false)
+        return ImageProbe(0, false, hasText)
     }
 
     /** Visible subfolders of [parent] from its listed [names]; only names without a known file extension are stat'ed. */

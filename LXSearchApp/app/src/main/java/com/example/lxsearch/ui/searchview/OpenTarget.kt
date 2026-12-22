@@ -4,7 +4,7 @@ import com.example.lxsearch.core.LocalMedia
 import java.io.File
 
 /**
- * Opens a local path the way Search and View does: folders in the browser, .cbz/.zip in the reader,
+ * Opens a local path the way Search and View does: folders in the browser, text files and .cbz/.zip in the reader,
  * an image in the reader at that page, any other file via its containing folder.
  *
  * @param kind The path's [LocalMedia.classify] result, if already known (it touches the disk).
@@ -19,7 +19,7 @@ fun openLocalPath(
     val file = File(path)
     when (kind) {
         LocalMedia.Kind.FOLDER -> onOpenFolder(path)
-        LocalMedia.Kind.ARCHIVE -> onOpenReader(path, null)
+        LocalMedia.Kind.ARCHIVE, LocalMedia.Kind.TEXT -> onOpenReader(path, null)
         LocalMedia.Kind.IMAGE -> onOpenReader(file.parent ?: path, file.name)
         LocalMedia.Kind.OTHER -> onOpenFolder(file.parent ?: return false)
         LocalMedia.Kind.SMB, LocalMedia.Kind.MISSING -> return false

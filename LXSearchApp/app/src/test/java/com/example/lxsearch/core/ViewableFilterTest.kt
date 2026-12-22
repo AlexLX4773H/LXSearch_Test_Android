@@ -10,12 +10,12 @@ class ViewableFilterTest {
 
     @Test
     fun folderWithImagesIsShown() {
-        assertNull(hiddenReason(LocalMedia.Kind.FOLDER, hasImages = true, fileSizeBytes = 0))
+        assertNull(hiddenReason(LocalMedia.Kind.FOLDER, hasViewableFiles = true, fileSizeBytes = 0))
     }
 
     @Test
-    fun folderWithoutImagesIsHiddenAsEmpty() {
-        assertEquals(HiddenReason.EMPTY, hiddenReason(LocalMedia.Kind.FOLDER, hasImages = false, fileSizeBytes = 0))
+    fun folderWithoutViewableFilesIsHiddenAsEmpty() {
+        assertEquals(HiddenReason.EMPTY, hiddenReason(LocalMedia.Kind.FOLDER, hasViewableFiles = false, fileSizeBytes = 0))
     }
 
     @Test
@@ -31,6 +31,7 @@ class ViewableFilterTest {
 
     @Test
     fun imagesAndOtherFilesAreShown() {
+        assertNull(hiddenReason(LocalMedia.Kind.TEXT, false, 0))
         assertNull(hiddenReason(LocalMedia.Kind.IMAGE, false, 100))
         assertNull(hiddenReason(LocalMedia.Kind.OTHER, false, 100))
     }

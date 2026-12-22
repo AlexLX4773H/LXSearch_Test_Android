@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DriveFolderUpload
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material3.AlertDialog
@@ -41,6 +42,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,6 +55,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -89,8 +95,32 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.DateFormat
+import java.util.Date
 
-private data class BrowserEntry(val file: File, val isDirectory: Boolean, val childCount: Int, val sizeBytes: Long)
+@Composable
+private fun FolderSortMenu(sort: FolderSort, onChoose: (FolderSort) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            Icon(Icons.AutoMirrored.Filled.Sort, "Sort folders by ${sort.label}", tint = Primary)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            Text("Sort folders by", Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.labelLarge, color = OnSurfaceVariant)
+            FolderSort.entries.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option.label) },
+                    trailingIcon = { if (option == sort) Text("✓", color = Primary) },
+                    onClick = {
+                        expanded = false
+                        onChoose(option)
+                    },
+                )
+            }
+        }
+    }
+}
 
 private enum class DeleteStep { NONE, CONFIRM, CONFIRM_FOLDERS }
 
@@ -115,7 +145,7 @@ fun FolderBrowserScreen(
     val imageLoader = AppImageLoader.get(context)
     val snackbar = remember { SnackbarHostState() }
 
-    var entries by remember(path) { mutableStateOf<List<BrowserEntry>?>(null) }
+    var sort by rememberSaveable(path) { mutableStateOf(FolderSort.NAME) }
     var refreshKey by remember { mutableIntStateOf(0) }
     var selected by remember(path) { mutableStateOf(setOf<String>()) }
     var deleteStep by remember { mutableStateOf(DeleteStep.NONE) }
@@ -126,14 +156,32 @@ fun FolderBrowserScreen(
     }
     val parent = crumbs.getOrNull(crumbs.lastIndex - 1)?.path
 
-    LaunchedEffect(path, refreshKey) {
-        entries = withContext(Dispatchers.IO) {
-            LocalMedia.listChildren(folder).map { f ->
-                if (f.isDirectory) BrowserEntry(f, true, f.list()?.size ?: 0, 0L)
-                else BrowserEntry(f, false, 0, f.length())
+    // Show names and dates immediately. Publish recursive sizes as each folder finishes.
+    val sizes = remember(path, refreshKey) { mutableStateMapOf<File, Long?>() }
+    var sizesReady by remember(path, refreshKey) { mutableStateOf(false) }
+    val listing = key(path, refreshKey) {
+        produceState<List<BrowserEntry>?>(null) {
+            val children = withContext(Dispatchers.IO) {
+                LocalMedia.listChildren(folder).map { f ->
+                    if (f.isDirectory) {
+                        val modified = f.lastModified().takeIf { it > 0 }
+                        BrowserEntry(f, true, f.list()?.size ?: 0, 0L, modified)
+                    } else BrowserEntry(f, false, 0, f.length())
+                }
             }
-        }
+            value = children
+            withContext(Dispatchers.IO) {
+                for (entry in children) {
+                    if (entry.isDirectory) sizes[entry.file] = folderSize(entry.file)
+                }
+            }
+            sizesReady = true
+        }.value
     }
+    val entries = remember(listing, sort, sizesReady) {
+        if (sort.bySize && !sizesReady) null else listing?.let { sortFolders(it, sort, sizes) }
+    }
+    val listState = rememberLazyListState()
 
     val selectionMode = selected.isNotEmpty()
     BackHandler(enabled = selectionMode) { selected = emptySet() }
@@ -148,7 +196,7 @@ fun FolderBrowserScreen(
         when {
             entry.isDirectory -> onOpenFolder(f.absolutePath)
             LocalMedia.isImage(f.name) -> onOpenReader(folder.absolutePath, f.name)
-            LocalMedia.isReadableArchive(f.name) -> onOpenReader(f.absolutePath, null)
+            LocalMedia.isReadableArchive(f.name) || LocalMedia.isText(f.name) -> onOpenReader(f.absolutePath, null)
             else -> Toast.makeText(context, "Can't open this file type", Toast.LENGTH_SHORT).show()
         }
     }
@@ -207,6 +255,12 @@ fun FolderBrowserScreen(
                             Text("${it.size} items · long-press to select", style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
                         }
                     }
+                    FolderSortMenu(sort) { choice ->
+                        if (sort != choice) {
+                            sort = choice
+                            listState.requestScrollToItem(0)
+                        }
+                    }
                     parent?.let { up ->
                         IconButton(onClick = { onGoUp(up) }) {
                             Icon(Icons.Default.DriveFolderUpload, "Parent folder", tint = Primary)
@@ -224,11 +278,12 @@ fun FolderBrowserScreen(
                     CircularProgressIndicator(color = Primary)
                 }
                 list.isEmpty() -> Text("This folder is empty.", color = OnSurfaceVariant, modifier = Modifier.padding(16.dp))
-                else -> LazyColumn(Modifier.fillMaxSize()) {
+                else -> LazyColumn(Modifier.fillMaxSize(), state = listState) {
                     items(list, key = { it.file.absolutePath }) { entry ->
                         val isSelected = entry.file.absolutePath in selected
                         EntryRow(
                             entry = entry,
+                            sizes = sizes,
                             imageLoader = imageLoader,
                             selectionMode = selectionMode,
                             isSelected = isSelected,
@@ -396,6 +451,7 @@ private fun SelectionBar(
 
 @Composable
 private fun EntryRow(
+    sizes: Map<File, Long?>,
     entry: BrowserEntry,
     imageLoader: ImageLoader,
     selectionMode: Boolean,
@@ -444,6 +500,20 @@ private fun EntryRow(
                 style = MaterialTheme.typography.bodySmall,
                 color = OnSurfaceVariant,
             )
+        }
+        if (entry.isDirectory) {
+            Spacer(Modifier.width(8.dp))
+            val size = when {
+                entry.file !in sizes -> "…"
+                else -> sizes[entry.file]?.let(::formatBytes) ?: "—"
+            }
+            val date = remember(entry.modifiedMillis) {
+                entry.modifiedMillis?.let { DateFormat.getDateInstance(DateFormat.SHORT).format(Date(it)) } ?: "—"
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(size, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Text(date, style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+            }
         }
     }
 }
