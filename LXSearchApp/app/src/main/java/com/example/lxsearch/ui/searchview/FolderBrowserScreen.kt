@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -242,6 +243,24 @@ fun FolderBrowserScreen(
         SnackbarHost(snackbar, modifier = Modifier.align(Alignment.BottomCenter))
     }
 
+    if (deleteStep == DeleteStep.NONE) return
+
+    // Keep the same scan alive across both confirmation steps.
+    val fileBytes = selectedEntries.sumOf { if (it.isDirectory) 0L else it.sizeBytes }
+    val preview = if (selectedFolders.isEmpty()) {
+        TrashPreview(fileBytes, emptyMap())
+    } else {
+        produceState<TrashPreview?>(null, selectedEntries) {
+            value = withContext(Dispatchers.IO) {
+                trashPreview(fileBytes, selectedFolders.map { it.file })
+            }
+        }.value
+    }
+    val totalLabel = when {
+        preview == null -> "Calculating size…"
+        else -> preview.totalBytes?.let { "Total size · ${formatBytes(it)}" } ?: "Size unavailable"
+    }
+
     when (deleteStep) {
         DeleteStep.NONE -> {}
         DeleteStep.CONFIRM -> AlertDialog(
@@ -249,15 +268,19 @@ fun FolderBrowserScreen(
             title = { Text("Move to Trash?", fontWeight = FontWeight.Bold) },
             text = {
                 val files = selectedEntries.size - selectedFolders.size
-                Text(
-                    buildString {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(buildString {
                         append("Move ")
-                        if (files > 0) append("$files file(s)")
+                        if (files > 0) append(if (files == 1) "1 file" else "$files files")
                         if (files > 0 && selectedFolders.isNotEmpty()) append(" and ")
-                        if (selectedFolders.isNotEmpty()) append("${selectedFolders.size} folder(s)")
-                        append(" to Trash? You can restore them from Configuration › Trash.")
-                    }
-                )
+                        if (selectedFolders.isNotEmpty()) {
+                            append(if (selectedFolders.size == 1) "1 folder" else "${selectedFolders.size} folders")
+                        }
+                        append(" to Trash?")
+                    })
+                    Text(totalLabel, fontWeight = FontWeight.Bold)
+                    Text("You can restore them from Configuration › Trash.")
+                }
             },
             confirmButton = {
                 Button(onClick = {
@@ -276,9 +299,15 @@ fun FolderBrowserScreen(
                     Spacer(Modifier.height(8.dp))
                     Column(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
                         selectedFolders.forEach { entry ->
-                            Text("• ${entry.file.name} (${entry.childCount} items)", fontSize = 13.sp, color = OnSurfaceVariant)
+                            val size = preview?.let {
+                                it.folderBytes[entry.file]?.let(::formatBytes) ?: "Size unavailable"
+                            }
+                            val details = listOfNotNull("${entry.childCount} items", size).joinToString(" · ")
+                            Text("• ${entry.file.name} ($details)", fontSize = 13.sp, color = OnSurfaceVariant)
                         }
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Text(totalLabel, fontWeight = FontWeight.Bold)
                 }
             },
             confirmButton = {
