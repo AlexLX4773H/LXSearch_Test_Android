@@ -9,8 +9,7 @@ class LXJobManagerTest {
 
     @Before
     fun setUp() {
-        LXJobManager.resetToIdle()
-        LXJobManager.clearLogs()
+        LXJobManager.resetForTesting()
     }
 
     @Test
@@ -82,11 +81,14 @@ class LXJobManagerTest {
     }
 
     @Test
-    fun testResetToIdle() {
+    fun clearingResultsCannotInterruptRunningJob() {
         val job = LXJob.CreateFileList(FileListVersion.V1)
         LXJobManager.startJobStateForTesting(job)
         assertTrue(LXJobManager.isJobRunning())
 
+        LXJobManager.resetToIdle()
+        assertTrue(LXJobManager.isJobRunning())
+        LXJobManager.completeJob("Finished")
         LXJobManager.resetToIdle()
         assertEquals(JobState.Idle, LXJobManager.jobState.value)
         assertFalse(LXJobManager.isJobRunning())

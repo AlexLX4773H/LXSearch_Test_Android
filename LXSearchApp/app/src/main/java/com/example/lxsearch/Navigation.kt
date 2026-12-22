@@ -14,9 +14,8 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import com.example.lxsearch.core.LocalMedia
-import com.example.lxsearch.service.JobState
+import com.example.lxsearch.ui.JobsScreen
 import com.example.lxsearch.service.LXJob
-import com.example.lxsearch.service.LXJobManager
 import com.example.lxsearch.ui.CreateFileListScreen
 import com.example.lxsearch.ui.HomeScreen
 import com.example.lxsearch.ui.InputFilesScreen
@@ -43,18 +42,7 @@ fun MainNavigation() {
         fun checkAndNavigate(intent: Intent?) {
             if (intent?.getBooleanExtra("NAVIGATE_RUNNING_JOB", false) == true) {
                 intent.removeExtra("NAVIGATE_RUNNING_JOB")
-                val runningJob = (LXJobManager.jobState.value as? JobState.Running)?.job
-                when (runningJob) {
-                    is LXJob.CreateFileList -> backStack.add(CreateFileListRoute(runningJob.version))
-                    is LXJob.NameCircle -> backStack.add(NameCircleRoute)
-                    is LXJob.MoveToTempScan,
-                    is LXJob.MoveToTempMove,
-                    is LXJob.MoveToTempRemove,
-                    is LXJob.MoveToTempMoveAndRemove -> backStack.add(MoveToTempRoute)
-                    is LXJob.MoveFromSourceScan,
-                    is LXJob.MoveFromSourceMove -> backStack.add(MoveFromSourceRoute)
-                    null -> {}
-                }
+                if (backStack.lastOrNull() != JobsRoute) backStack.add(JobsRoute)
             }
         }
 
@@ -73,6 +61,20 @@ fun MainNavigation() {
         backStack = backStack,
         onBack = { backStack.removeLastOrNull() },
         entryProvider = entryProvider {
+            entry<JobsRoute> {
+                JobsScreen(
+                    onBack = { backStack.removeLastOrNull() },
+                    onOpen = { job ->
+                        backStack.add(when (job) {
+                            is LXJob.CreateFileList -> CreateFileListRoute(job.version)
+                            LXJob.NameCircle -> NameCircleRoute
+                            LXJob.MoveFromSourceScan, is LXJob.MoveFromSourceMove -> MoveFromSourceRoute
+                            else -> MoveToTempRoute
+                        })
+                    },
+                    modifier = screenModifier
+                )
+            }
             entry<Main> {
                 HomeScreen(
                     onNavigate = { navKey -> backStack.add(navKey) },

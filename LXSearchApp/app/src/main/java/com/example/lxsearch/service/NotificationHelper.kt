@@ -83,9 +83,9 @@ object NotificationHelper {
         context: Context,
         jobTitle: String,
         summaryText: String,
-        isSuccess: Boolean
+        status: String
     ) {
-        val title = if (isSuccess) "✓ $jobTitle Completed" else "⚠ $jobTitle Failed"
+        val title = "$jobTitle · $status"
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID_COMPLETION)
             .setSmallIcon(R.drawable.ic_lx_logo)

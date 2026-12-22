@@ -105,96 +105,106 @@ object LXJobManager {
 
     fun isJobRunning(): Boolean = _jobState.value is JobState.Running
 
-    @Volatile
-    var isCancelled: Boolean = false
-        private set
+    private val scheduler = JobQueue()
+    val queue = scheduler.state
+    val isCancelled: Boolean get() = queue.value.cancelling || _jobState.value is JobState.Cancelled
+
+    fun startJob(context: Context, job: LXJob): Boolean =
+        submit(job) { startService(context) }
 
     @Synchronized
-    fun startJob(context: Context, job: LXJob): Boolean {
-        if (_jobState.value is JobState.Running) {
-            return false
+    private fun submit(job: LXJob, launch: () -> Unit): Boolean {
+        val idle = queue.value.active == null && !queue.value.paused
+        if (!scheduler.submit(job)) return false
+        if (idle) {
+            begin()
+            launch()
         }
-
-        isCancelled = false
-        _recentLogs.value = listOf("Starting ${job.title}...")
-        _jobState.value = JobState.Running(job, "Starting ${job.title}...")
-
-        // Stash the job payload into a static holder so the service can pick it up
-        pendingJob = job
-
-        val intent = Intent(context, LXJobService::class.java)
-        ContextCompat.startForegroundService(context, intent)
         return true
     }
 
     @Synchronized
-    fun cancelJob(context: Context) {
-        if (_jobState.value is JobState.Running) {
-            isCancelled = true
-            addLog("Cancelling job...")
-            val intent = Intent(context, LXJobService::class.java).apply {
-                action = LXJobService.ACTION_CANCEL
-            }
-            context.startService(intent)
+    fun resume(context: Context) {
+        if (!queue.value.paused) return
+        scheduler.resume()
+        begin()
+        startService(context)
+    }
+
+    private fun startService(context: Context) {
+        try {
+            ContextCompat.startForegroundService(context, Intent(context, LXJobService::class.java))
+        } catch (e: RuntimeException) {
+            failJob(e.message ?: "Could not start the background service")
         }
     }
 
-    @Synchronized
-    fun notifyJobCancelled(job: LXJob) {
-        val current = _jobState.value
-        if (current is JobState.Running) {
-            _jobState.value = JobState.Cancelled(job)
-            addLog("⚠ ${job.title} aborted by user.")
-        }
+    private fun begin() {
+        val job = queue.value.active!!.job
+        val message = "Starting ${job.title}..."
+        _recentLogs.value = listOf(message)
+        _jobState.value = JobState.Running(job, message)
     }
 
-    @Synchronized
-    fun cancelJobForTesting() {
-        val current = _jobState.value
-        if (current is JobState.Running) {
-            isCancelled = true
-            _jobState.value = JobState.Cancelled(current.job)
-            addLog("⚠ ${current.job.title} aborted by user.")
-        }
-    }
+    @Synchronized fun move(id: Long, offset: Int) = scheduler.move(id, offset)
+    @Synchronized fun remove(id: Long) = scheduler.remove(id)
 
     @Synchronized
-    fun startJobStateForTesting(job: LXJob) {
-        isCancelled = false
-        _recentLogs.value = listOf("Starting ${job.title}...")
-        _jobState.value = JobState.Running(job, "Starting ${job.title}...")
+    fun cancelJob(id: Long) {
+        if (queue.value.active?.id != id || isCancelled) return
+        scheduler.cancel(id)
+        addLog("Cancelling job...")
     }
-
-    internal var pendingJob: LXJob? = null
 
     @Synchronized
     fun updateProgress(progressText: String, count: Int = 0) {
-        val current = _jobState.value
-        if (current is JobState.Running) {
-            _jobState.value = current.copy(progressText = progressText, count = count)
-        }
+        val current = _jobState.value as? JobState.Running ?: return
+        _jobState.value = current.copy(progressText = progressText, count = count)
     }
 
     @Synchronized
     fun completeJob(summary: String, resultData: Any? = null) {
-        val current = _jobState.value
-        if (current is JobState.Running) {
-            _jobState.value = JobState.Completed(current.job, summary, resultData)
-            addLog("✓ $summary")
-        }
+        val entry = queue.value.active ?: return
+        addLog("✓ $summary")
+        finish(entry, JobState.Completed(entry.job, summary, resultData), "Completed", summary)
     }
 
     @Synchronized
     fun failJob(errorMessage: String) {
-        val current = _jobState.value
-        if (current is JobState.Running) {
-            _jobState.value = JobState.Failed(current.job, errorMessage)
-            addLog("ERROR: $errorMessage")
-        }
+        val entry = queue.value.active ?: return
+        addLog("ERROR: $errorMessage")
+        finish(entry, JobState.Failed(entry.job, errorMessage), "Failed", errorMessage)
+    }
+
+    @Synchronized
+    fun notifyJobCancelled() {
+        val entry = queue.value.active ?: return
+        val message = "${entry.job.title} aborted by user."
+        addLog(message)
+        finish(entry, JobState.Cancelled(entry.job), "Cancelled", message)
+    }
+
+    private fun finish(entry: QueueEntry, result: JobState, status: String, summary: String) {
+        scheduler.finish(JobRecord(entry.id, entry.job.title, status, summary, recentLogs.value),
+            result is JobState.Completed)
+        if (queue.value.active != null) begin() else _jobState.value = result
     }
 
     @Synchronized
     fun resetToIdle() {
+        if (!isJobRunning()) _jobState.value = JobState.Idle
+    }
+
+    @Synchronized
+    internal fun resetForTesting() {
+        scheduler.resetForTesting()
         _jobState.value = JobState.Idle
+        clearLogs()
+    }
+
+    internal fun cancelJobForTesting() = notifyJobCancelled()
+
+    internal fun startJobStateForTesting(job: LXJob) {
+        submit(job) {}
     }
 }

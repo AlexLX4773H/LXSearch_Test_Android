@@ -48,6 +48,7 @@ fun ExecutionLogSection(
     logs: List<String>,
     canClear: Boolean,
     onClear: () -> Unit,
+    logModifier: Modifier = Modifier.heightIn(max = 200.dp),
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
@@ -71,7 +72,7 @@ fun ExecutionLogSection(
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = Background),
     ) {
-        LazyColumn(modifier = Modifier.heightIn(max = 200.dp).padding(12.dp)) {
+        LazyColumn(modifier = logModifier.padding(12.dp)) {
             items(logs) { line ->
                 Text(
                     text = line,

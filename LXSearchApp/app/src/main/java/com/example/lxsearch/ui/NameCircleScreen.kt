@@ -34,6 +34,7 @@ fun NameCircleScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val queue by com.example.lxsearch.service.LXJobManager.queue.collectAsState()
     val jobState by com.example.lxsearch.service.LXJobManager.jobState.collectAsState()
     val allLogs by com.example.lxsearch.service.LXJobManager.recentLogs.collectAsState()
 
@@ -46,7 +47,7 @@ fun NameCircleScreen(
     val isAnyJobRunning = jobState is com.example.lxsearch.service.JobState.Running
 
     val logLines = if (isThisJobRunning || isThisJobCompleted || isThisJobCancelled) allLogs else emptyList()
-    var showCancelDialog by remember { mutableStateOf(false) }
+    var showCancelDialog by remember(queue.active?.id) { mutableStateOf(false) }
 
     val result = if (isThisJobCompleted) {
         completedState.resultData as? NameCircleRelation.Result
@@ -201,12 +202,12 @@ fun NameCircleScreen(
                         com.example.lxsearch.service.LXJob.NameCircle
                     )
                 },
-                enabled = !isAnyJobRunning,
+                enabled = !queue.contains(com.example.lxsearch.service.LXJob.NameCircle),
                 modifier = Modifier.fillMaxWidth().height(48.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Secondary),
             ) {
-                Text("Build Relations", color = OnSecondary, fontWeight = FontWeight.SemiBold)
+                Text(queue.label(com.example.lxsearch.service.LXJob.NameCircle, "Build Relations"), color = OnSecondary, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -221,7 +222,7 @@ fun NameCircleScreen(
                     Button(
                         onClick = {
                             showCancelDialog = false
-                            com.example.lxsearch.service.LXJobManager.cancelJob(context)
+                            queue.active?.let { com.example.lxsearch.service.LXJobManager.cancelJob(it.id) }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                     ) {

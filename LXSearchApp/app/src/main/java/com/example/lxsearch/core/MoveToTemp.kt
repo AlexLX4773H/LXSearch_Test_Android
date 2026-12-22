@@ -54,7 +54,7 @@ object MoveToTemp {
      * Does NOT perform any moves — preview only.
      * @return ScanResult with items to move and empty folders to delete
      */
-    fun scan(): ScanResult {
+    fun scan(checkCancellation: () -> Unit = {}): ScanResult {
         val moveItems = mutableMapOf<String, MoveInfo>()
         val emptyFolders = mutableMapOf<String, String>()
         val logs = mutableListOf<String>()
@@ -64,11 +64,13 @@ object MoveToTemp {
         if (listSourceFile.exists()) {
             val seriesDirs = listSourceFile.listFiles()?.filter { it.isDirectory } ?: emptyList()
             for (seriesDir in seriesDirs) {
+                checkCancellation()
                 val name = seriesDir.name
                 if (!isValidFolder(name)) continue
 
                 val bookDirs = seriesDir.listFiles()?.filter { it.isDirectory } ?: continue
                 for (bookDir in bookDirs) {
+                    checkCancellation()
                     val bookName = bookDir.name
                     if (isEmptyFolder(bookDir)) {
                         val targetDest = "$MOVE_LIST_DEST${File.separator}$name${File.separator}$bookName"
@@ -86,6 +88,7 @@ object MoveToTemp {
 
             val dirs = rootFile.listFiles()?.filter { it.isDirectory } ?: continue
             for (dir in dirs) {
+                checkCancellation()
                 val dirName = dir.name
                 if (isEmptyFolder(dir)) {
                     val targetDest = "$MOVE_DEST_ZZZ${File.separator}$dirName"
@@ -106,6 +109,7 @@ object MoveToTemp {
 
             val dirs = rootFile.listFiles()?.filter { it.isDirectory } ?: continue
             for (dir in dirs) {
+                checkCancellation()
                 val dirName = dir.name
                 if (isEmptyFolder(dir)) {
                     val targetDest = "$MOVE_DEST_S${File.separator}$dirName"
@@ -119,6 +123,7 @@ object MoveToTemp {
         if (listSourceFile.exists()) {
             val seriesDirs = listSourceFile.listFiles()?.filter { it.isDirectory } ?: emptyList()
             for (seriesDir in seriesDirs) {
+                checkCancellation()
                 val name = seriesDir.name
                 if (!isValidFolder(name)) continue
                 if (isEmptyFolder(seriesDir)) {
@@ -138,25 +143,24 @@ object MoveToTemp {
      * Executes the move operation for the given items.
      * @return List of log messages
      */
-    fun executeMove(items: Map<String, MoveInfo>): List<String> {
+    fun executeMove(items: Map<String, MoveInfo>, checkCancellation: () -> Unit = {}): List<String> {
         val logs = mutableListOf<String>()
         var movedCount = 0
 
         for ((name, info) in items) {
+            checkCancellation()
             try {
                 val source = File(info.originalPath)
                 val target = File(info.newPath)
+                check(source.exists() && !target.exists()) { "Source missing or destination exists. Scan again." }
                 target.parentFile?.mkdirs()
 
                 logs.add("MOVING: $name")
                 logs.add("  FROM: ${info.originalPath}")
                 logs.add("  TO:   ${info.newPath}")
 
-                if (source.renameTo(target)) {
-                    movedCount++
-                } else {
-                    logs.add("ERROR: could not move $name (target may already exist)")
-                }
+                check(source.renameTo(target)) { "Could not move $name" }
+                movedCount++
             } catch (e: Exception) {
                 logs.add("ERROR moving $name: ${e.message}")
             }
@@ -170,19 +174,17 @@ object MoveToTemp {
      * Removes empty directories.
      * @return List of log messages
      */
-    fun executeRemove(folders: Map<String, String>): List<String> {
+    fun executeRemove(folders: Map<String, String>, checkCancellation: () -> Unit = {}): List<String> {
         val logs = mutableListOf<String>()
         var removedCount = 0
 
         for ((name, path) in folders) {
+            checkCancellation()
             try {
                 val dir = File(path)
-                if (dir.delete()) {
-                    logs.add("Removed: $name")
-                    removedCount++
-                } else {
-                    logs.add("Cannot remove: $name")
-                }
+                check(dir.isDirectory && dir.delete()) { "Folder missing, not empty or inaccessible" }
+                removedCount++
+                logs.add("Removed: $name")
             } catch (e: Exception) {
                 logs.add("ERROR removing $name: ${e.message}")
             }

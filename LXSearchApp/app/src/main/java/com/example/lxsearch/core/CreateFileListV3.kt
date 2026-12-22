@@ -391,6 +391,8 @@ object CreateFileListV3 {
             }
         } finally {
             executor.shutdownNow()
+            // Do not close the analyzer or hand off to the next job while a page is still in use.
+            executor.awaitTermination(Long.MAX_VALUE, java.util.concurrent.TimeUnit.NANOSECONDS)
         }
         return Analysed(done, wordCounts, colorChecks)
     }

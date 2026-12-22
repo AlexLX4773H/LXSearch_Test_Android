@@ -325,7 +325,7 @@ object MoveFromSource {
      * @param inputDir Directory containing exclusion text files
      * @return ScanResult with matched items and logs
      */
-    fun scan(outputDir: File, inputDir: File): ScanResult {
+    fun scan(outputDir: File, inputDir: File, checkCancellation: () -> Unit = {}): ScanResult {
         val logs = mutableListOf<String>()
         val destDir = CANDIDATE_DESTINATIONS.firstOrNull { File(it).exists() } ?: CANDIDATE_DESTINATIONS.first()
         val candidateSources = resolveReadDirectories(CANDIDATE_SOURCES)
@@ -356,6 +356,7 @@ object MoveFromSource {
             val entries = rootFile.listFiles()?.sortedBy { it.name } ?: continue
 
             for (entry in entries) {
+                checkCancellation()
                 val entryName = entry.name
                 if (entryName.isBlank()) continue
 
@@ -383,21 +384,23 @@ object MoveFromSource {
      * Executes the move operation for the given items.
      * @return List of log messages
      */
-    fun executeMove(items: Map<String, MoveInfo>): List<String> {
+    fun executeMove(items: Map<String, MoveInfo>, checkCancellation: () -> Unit = {}): List<String> {
         val logs = mutableListOf<String>()
         var movedCount = 0
 
         for ((name, info) in items) {
+            checkCancellation()
             try {
                 val source = File(info.originalPath)
                 val target = File(info.newPath)
+                check(source.exists() && !target.exists()) { "Source missing or destination exists. Scan again." }
                 target.parentFile?.mkdirs()
 
                 logs.add("MOVING: $name")
                 logs.add("  FROM: ${info.originalPath}")
                 logs.add("  TO:   ${info.newPath}")
 
-                source.renameTo(target)
+                check(source.renameTo(target)) { "Could not move $name" }
                 movedCount++
             } catch (e: Exception) {
                 logs.add("ERROR moving $name: ${e.message}")

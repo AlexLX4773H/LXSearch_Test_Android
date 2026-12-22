@@ -30,9 +30,10 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val queue by com.example.lxsearch.service.LXJobManager.queue.collectAsState()
     val jobState by LXJobManager.jobState.collectAsState()
     val runningJob = (jobState as? com.example.lxsearch.service.JobState.Running)
-    var showCancelDialog by remember { mutableStateOf(false) }
+    var showCancelDialog by remember(queue.active?.id) { mutableStateOf(false) }
     val trashSummary by produceState<Pair<Int, Long>?>(initialValue = null) {
         value = withContext(Dispatchers.IO) {
             val items = TrashManager(InputFileManager.getTrashDir(context)).list()
@@ -60,6 +61,16 @@ fun HomeScreen(
             color = OnSurfaceVariant,
             modifier = Modifier.padding(bottom = if (runningJob != null) 16.dp else 28.dp)
         )
+
+        FilledTonalButton(
+            onClick = { onNavigate(JobsRoute) },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            val count = if (queue.active == null) 0 else 1
+            val status = if (queue.paused) "Paused" else "$count running"
+            Text("Jobs   ·   $status   ·   ${queue.pending.size} queued")
+        }
+        Spacer(Modifier.height(12.dp))
 
         // Background Running Job Banner
         if (runningJob != null) {
@@ -136,13 +147,13 @@ fun HomeScreen(
                     onDismissRequest = { showCancelDialog = false },
                     title = { Text("Abort ${runningJob.job.title}?") },
                     text = {
-                        Text("Are you sure you want to cancel this running background job? Scanning will stop immediately and existing files will be kept untouched.")
+                        Text("Are you sure you want to cancel this running background job? Pending jobs will pause. Changes already made will be kept.")
                     },
                     confirmButton = {
                         Button(
                             onClick = {
                                 showCancelDialog = false
-                                LXJobManager.cancelJob(context)
+                                queue.active?.let { LXJobManager.cancelJob(it.id) }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                         ) {

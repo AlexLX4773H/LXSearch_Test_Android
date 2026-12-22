@@ -38,8 +38,15 @@ object ScanSessionStore {
         _moveToTemp.value = MoveToTempSession(scan)
     }
 
-    fun markMoveToTempDone(move: Boolean = false, remove: Boolean = false) {
+    fun markMoveToTempDone(move: Boolean = false, remove: Boolean = false, expected: LXJob? = null) {
         val current = _moveToTemp.value ?: return
+        when (expected) {
+            is LXJob.MoveToTempMove -> if (expected.items != current.scan.moveItems) return
+            is LXJob.MoveToTempRemove -> if (expected.folders != current.scan.emptyFolders) return
+            is LXJob.MoveToTempMoveAndRemove -> if (expected.items != current.scan.moveItems ||
+                expected.folders != current.scan.emptyFolders) return
+            else -> Unit
+        }
         _moveToTemp.value = current.copy(
             moveDone = current.moveDone || move,
             removeDone = current.removeDone || remove
@@ -54,8 +61,9 @@ object ScanSessionStore {
         _moveFromSource.value = MoveFromSourceSession(scan)
     }
 
-    fun markMoveFromSourceDone() {
+    fun markMoveFromSourceDone(expected: Map<String, MoveFromSource.MoveInfo>? = null) {
         val current = _moveFromSource.value ?: return
+        if (expected != null && expected != current.scan.items) return
         _moveFromSource.value = current.copy(moveDone = true)
     }
 

@@ -29,11 +29,12 @@ fun MoveFromSourceScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val queue by com.example.lxsearch.service.LXJobManager.queue.collectAsState()
     val jobState by LXJobManager.jobState.collectAsState()
     val allLogs by LXJobManager.recentLogs.collectAsState()
     val session by ScanSessionStore.moveFromSource.collectAsState()
 
-    var showMoveDialog by remember { mutableStateOf(false) }
+    var showMoveDialog by remember(session) { mutableStateOf(false) }
 
     val job = jobState.jobOrNull
     val isAnyJobRunning = jobState is JobState.Running
@@ -84,22 +85,19 @@ fun MoveFromSourceScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        // Always visible unless the move itself is running, so the screen is never blank.
-        if (!isExecutingJob) {
-            Button(
-                onClick = { LXJobManager.startJob(context, LXJob.MoveFromSourceScan) },
-                enabled = !isAnyJobRunning,
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Tertiary, contentColor = OnTertiary),
-            ) {
-                if (isScanningJob) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = OnTertiary, strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Scanning in background...")
-                } else {
-                    Text(if (session == null) "Scan & Match Sources" else "Scan Again", fontWeight = FontWeight.SemiBold)
-                }
+        Button(
+            onClick = { LXJobManager.startJob(context, LXJob.MoveFromSourceScan) },
+            enabled = !queue.contains(LXJob.MoveFromSourceScan),
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Tertiary, contentColor = OnTertiary),
+        ) {
+            if (isScanningJob) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = OnTertiary, strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("Scanning in background...")
+            } else {
+                Text(queue.label(LXJob.MoveFromSourceScan, if (session == null) "Scan & Match Sources" else "Scan Again"), fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -141,13 +139,13 @@ fun MoveFromSourceScreen(
                 Spacer(Modifier.height(8.dp))
                 Button(
                     onClick = { showMoveDialog = true },
-                    enabled = !current.moveDone && !isAnyJobRunning,
+                    enabled = !current.moveDone && !queue.contains(LXJob.MoveFromSourceMove(result.items)),
                     modifier = Modifier.fillMaxWidth().height(44.dp),
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Tertiary, contentColor = OnTertiary),
                 ) {
                     Text(
-                        if (current.moveDone) "Moved ✓" else "Move ${result.items.size} Items",
+                        if (current.moveDone) "Moved ✓" else queue.label(LXJob.MoveFromSourceMove(result.items), "Move ${result.items.size} Items"),
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
@@ -234,7 +232,7 @@ fun MoveFromSourceScreen(
                 Button(
                     onClick = {
                         showMoveDialog = false
-                        session?.let { LXJobManager.startJob(context, LXJob.MoveFromSourceMove(it.scan.items)) }
+                        session?.let { LXJobManager.startJob(context, LXJob.MoveFromSourceMove(it.scan.items.toMap())) }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Tertiary),
                 ) { Text("Move", color = OnTertiary) }

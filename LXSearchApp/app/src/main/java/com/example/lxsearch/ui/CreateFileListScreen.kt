@@ -59,6 +59,7 @@ fun CreateFileListScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val queue by com.example.lxsearch.service.LXJobManager.queue.collectAsState()
     val jobState by LXJobManager.jobState.collectAsState()
     val allLogs by LXJobManager.recentLogs.collectAsState()
 
@@ -76,7 +77,7 @@ fun CreateFileListScreen(
         )
     }
 
-    var showCancelDialog by remember { mutableStateOf(false) }
+    var showCancelDialog by remember(queue.active?.id) { mutableStateOf(false) }
 
     LaunchedEffect(initialVersion) {
         if (initialVersion != null) {
@@ -270,12 +271,12 @@ fun CreateFileListScreen(
                 onClick = {
                     LXJobManager.startJob(context, LXJob.CreateFileList(version))
                 },
-                enabled = !isAnyJobRunning,
+                enabled = !queue.contains(LXJob.CreateFileList(version)),
                 modifier = Modifier.fillMaxWidth().height(48.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Primary),
             ) {
-                Text("Run ${version.actionName()}", color = OnPrimary, fontWeight = FontWeight.SemiBold)
+                Text(queue.label(LXJob.CreateFileList(version), "Run ${version.actionName()}"), color = OnPrimary, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -295,7 +296,7 @@ fun CreateFileListScreen(
                     Button(
                         onClick = {
                             showCancelDialog = false
-                            LXJobManager.cancelJob(context)
+                            queue.active?.let { LXJobManager.cancelJob(it.id) }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                     ) {

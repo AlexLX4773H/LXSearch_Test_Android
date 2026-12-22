@@ -17,3 +17,5 @@ import kotlinx.serialization.Serializable
 @Serializable data object TrashRoute : NavKey
 @Serializable data object ReportsRoute : NavKey
 @Serializable data class ReportViewerRoute(val fileName: String) : NavKey
+
+@Serializable data object JobsRoute : NavKey

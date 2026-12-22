@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -68,11 +69,12 @@ fun MoveToTempScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val queue by com.example.lxsearch.service.LXJobManager.queue.collectAsState()
     val jobState by LXJobManager.jobState.collectAsState()
     val allLogs by LXJobManager.recentLogs.collectAsState()
     val session by ScanSessionStore.moveToTemp.collectAsState()
 
-    var pendingAction by remember { mutableStateOf<PendingAction?>(null) }
+    var pendingAction by remember(session) { mutableStateOf<PendingAction?>(null) }
 
     val job = jobState.jobOrNull
     val isAnyJobRunning = jobState is JobState.Running
@@ -115,29 +117,29 @@ fun MoveToTempScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        // Always visible unless an execution job of this screen is running, so the screen is never blank.
-        if (!isExecuting) {
-            Button(
-                onClick = { LXJobManager.startJob(context, LXJob.MoveToTempScan) },
-                enabled = !isAnyJobRunning,
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Tertiary, contentColor = OnTertiary),
-            ) {
-                if (isScanning) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = OnTertiary, strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Scanning in background...", color = OnTertiary)
-                } else {
-                    val label = if (session == null) "Scan for Empty/Incomplete Folders" else "Scan Again"
-                    Text(label, color = OnTertiary, fontWeight = FontWeight.SemiBold)
-                }
+        Button(
+            onClick = { LXJobManager.startJob(context, LXJob.MoveToTempScan) },
+            enabled = !queue.contains(LXJob.MoveToTempScan),
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Tertiary, contentColor = OnTertiary),
+        ) {
+            if (isScanning) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = OnTertiary, strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("Scanning in background...", color = OnTertiary)
+            } else {
+                val label = if (session == null) "Scan for Empty/Incomplete Folders" else "Scan Again"
+                Text(queue.label(LXJob.MoveToTempScan, label), color = OnTertiary, fontWeight = FontWeight.SemiBold)
             }
         }
 
         failure?.let { JobErrorCard("${it.job.title} failed: ${it.errorMessage}") }
 
         session?.let { current ->
+            val move = LXJob.MoveToTempMove(current.scan.moveItems)
+            val remove = LXJob.MoveToTempRemove(current.scan.emptyFolders)
+            val both = LXJob.MoveToTempMoveAndRemove(current.scan.moveItems, current.scan.emptyFolders)
             val result = current.scan
             val moveCount = result.moveItems.size
             val removeCount = result.emptyFolders.size
@@ -164,26 +166,26 @@ fun MoveToTempScreen(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = { pendingAction = PendingAction.MOVE },
-                    enabled = moveCount > 0 && !current.moveDone && !isAnyJobRunning,
-                    modifier = Modifier.weight(1f).height(44.dp),
+                    enabled = moveCount > 0 && !current.moveDone && !queue.contains(move) && !queue.contains(both),
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp),
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Tertiary, contentColor = OnTertiary),
                 ) {
                     Text(
-                        if (current.moveDone) "Moved ✓" else "Move ($moveCount)",
+                        if (current.moveDone) "Moved ✓" else queue.label(move, "Move ($moveCount)"),
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
-                val removeEnabled = removeCount > 0 && !current.removeDone && !isAnyJobRunning
+                val removeEnabled = removeCount > 0 && !current.removeDone && !queue.contains(remove) && !queue.contains(both)
                 OutlinedButton(
                     onClick = { pendingAction = PendingAction.REMOVE },
                     enabled = removeEnabled,
-                    modifier = Modifier.weight(1f).height(44.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp),
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Error),
                 ) {
                     Text(
-                        if (current.removeDone) "Removed ✓" else "Remove Empty ($removeCount)",
+                        if (current.removeDone) "Removed ✓" else queue.label(remove, "Remove Empty ($removeCount)"),
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
@@ -191,12 +193,13 @@ fun MoveToTempScreen(
             Spacer(Modifier.height(8.dp))
             Button(
                 onClick = { pendingAction = PendingAction.MOVE_AND_REMOVE },
-                enabled = (moveCount > 0 || removeCount > 0) && !current.moveDone && !current.removeDone && !isAnyJobRunning,
-                modifier = Modifier.fillMaxWidth().height(44.dp),
+                enabled = (moveCount > 0 || removeCount > 0) && !current.moveDone && !current.removeDone &&
+                        !queue.contains(both) && !queue.contains(move) && !queue.contains(remove),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Tertiary, contentColor = OnTertiary),
             ) {
-                Text("Move & Remove ($moveCount + $removeCount)", fontWeight = FontWeight.SemiBold)
+                Text(queue.label(both, "Move & Remove ($moveCount + $removeCount)"), fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.height(8.dp))
 
@@ -277,9 +280,9 @@ fun MoveToTempScreen(
                     onClick = {
                         pendingAction = null
                         val newJob = when (action) {
-                            PendingAction.MOVE -> LXJob.MoveToTempMove(scan.moveItems)
-                            PendingAction.REMOVE -> LXJob.MoveToTempRemove(scan.emptyFolders)
-                            PendingAction.MOVE_AND_REMOVE -> LXJob.MoveToTempMoveAndRemove(scan.moveItems, scan.emptyFolders)
+                            PendingAction.MOVE -> LXJob.MoveToTempMove(scan.moveItems.toMap())
+                            PendingAction.REMOVE -> LXJob.MoveToTempRemove(scan.emptyFolders.toMap())
+                            PendingAction.MOVE_AND_REMOVE -> LXJob.MoveToTempMoveAndRemove(scan.moveItems.toMap(), scan.emptyFolders.toMap())
                         }
                         LXJobManager.startJob(context, newJob)
                     },
